@@ -44,6 +44,19 @@ public sealed class Tracker
 
     string _state;
     string _liveMatchId;
+    string _finishedMatchId;   // dernière partie suivie en live, en attente de ses stats finales
+
+    /// <summary>Partie suivie en live terminée : ses stats finales sont disponibles.</summary>
+    public event Action<MatchRecord> MatchFinished;
+
+    void CheckFinished()
+    {
+        if (_finishedMatchId != null && Store.Matches.TryGetValue(_finishedMatchId, out var m))
+        {
+            _finishedMatchId = null;
+            MatchFinished?.Invoke(m);
+        }
+    }
     bool _historySynced;
     bool _pendingSync;
     int _syncAttempts;
@@ -119,6 +132,7 @@ public sealed class Tracker
             await Store.RefreshAssetsAsync(Api);
             if (Store.Config.MyPuuid != Api.Puuid) { Store.Config.MyPuuid = Api.Puuid; Store.SaveConfig(); MatchesChanged?.Invoke(); }
             if (Store.Config.Region != Api.Region) { Store.Config.Region = Api.Region; Store.SaveConfig(); }
+            foreach (var kv in await Api.GetNamesAsync(new[] { Api.Puuid })) Store.RememberPlayer(kv.Key, kv.Value, null); // ton propre pseudo
             _actId = await Api.GetCurrentActIdAsync();
             await RefreshMyRankAsync();
             Status?.Invoke($"Connecté ({Api.Region.ToUpperInvariant()}).");
@@ -216,6 +230,7 @@ public sealed class Tracker
         var m = await Api.GetCoreGameMatchAsync(id);
         if (m == null) return;
         _liveMatchId = id;
+        _finishedMatchId = id;
         var players = new List<LivePlayer>();
         if (m["Players"] is JsonArray arr)
             foreach (var p in arr) players.Add(ParseLive(p, (string)p?["TeamID"]));
@@ -504,6 +519,7 @@ public sealed class Tracker
         }
         if (added > 0) { Store.SavePlayers(); MatchesChanged?.Invoke(); }
         Status?.Invoke(added > 0 ? $"{added} nouvelle(s) partie(s) enregistrée(s)." : "Historique à jour.");
+        CheckFinished();
         return added;
     }
 

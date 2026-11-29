@@ -169,7 +169,8 @@ public sealed class Store
         Players.TryGetValue(puuid, out var k);
         var name = k?.Name ?? fallbackName;
         bool blank = string.IsNullOrEmpty(name) || name == "#";
-        if (puuid == me || sameParty) return blank ? (sameParty ? "Coéquipier de groupe" : "?") : name;
+        if (puuid == me) return blank ? "Toi" : name;
+        if (sameParty) return blank ? "Coéquipier de groupe" : name;
         if (k?.Incognito == true) return "Joueur masqué";
         // Riot anonymise tous les pseudos dans l'historique : on n'a le nom que si on l'a vu en partie (pseudo visible).
         return string.IsNullOrEmpty(name) || name == "#" ? "Pseudo inconnu" : name;

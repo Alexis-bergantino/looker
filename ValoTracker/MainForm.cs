@@ -29,6 +29,7 @@ public sealed class MainForm : Form
     // Partie en cours
     readonly Label _liveTitle = Heading("Pas de partie en cours");
     readonly Label _liveHint = Hint("Lance une partie : la liste se remplit dès la sélection d'agent, puis le win rate et les meilleurs agents de chacun arrivent joueur par joueur.");
+    readonly CardList _finished = new(("#", 54), ("", 60), ("Joueur", 250), ("K / D / A", 140), ("ACS", 90), ("ADR", 80), ("HS %", 70), ("Rang", 150)) { Visible = false };
     readonly CardList _live = new(("", 64), ("Joueur", 230), ("Rang actuel", 160), ("Pic", 140), ("Win rate", 130), ("Top 3 agents · victoires", 300)) { RowHeight = 60 };
 
     // 10 dernières
@@ -85,14 +86,13 @@ public sealed class MainForm : Form
         _tray.Icon = Brand.AppIcon;
         _tray.Text = "Looker";
         _tray.Visible = !TestMode;
-        _tray.DoubleClick += (_, _) => RestoreFromTray();
-        _tray.ContextMenuStrip = new ContextMenuStrip();
-        _tray.ContextMenuStrip.Items.Add("Ouvrir", null, (_, _) => RestoreFromTray());
-        _tray.ContextMenuStrip.Items.Add("Quitter", null, (_, _) => { _quitting = true; Close(); });
+        // Clic gauche ou droit sur l'icône = ouvrir Looker. Pour quitter : bouton dans Réglages.
+        _tray.MouseUp += (_, e) => { if (e.Button is MouseButtons.Left or MouseButtons.Right) RestoreFromTray(); };
 
         _t.Status += s => Ui(() => _status.Text = s);
         _t.LiveChanged += (p, title) => Ui(() => ShowLive(p, title));
         _t.MatchesChanged += () => Ui(RefreshAll);
+        _t.MatchFinished += m => Ui(() => ShowFinished(m));
         AgentIcons.Updated += () => Ui(RepaintIcons);
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
@@ -123,6 +123,8 @@ public sealed class MainForm : Form
         BeginInvoke(new Action(Theme.TrimMemory));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-sheet") && _t.Me != null)
             BeginInvoke(new Action(() => OpenSheet(_t.Me, "Moi")));
+        if (TestMode && Environment.GetCommandLineArgs().Contains("--test-finished") && MyMatches().FirstOrDefault() is { } lastM)
+            ShowFinished(lastM);
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-recap") && _t.Me != null)
         {
             var last = MyMatches().FirstOrDefault();
@@ -136,7 +138,7 @@ public sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
-            _tray.ShowBalloonTip(2000, "Looker", "Toujours actif ici. Clic droit > Quitter pour fermer.", ToolTipIcon.None);
+            _tray.ShowBalloonTip(2000, "Looker", "Toujours actif ici. Clique sur l'icône pour revenir, ou Réglages > Quitter Looker.", ToolTipIcon.None);
             Theme.TrimMemory();
             return;
         }
@@ -236,7 +238,8 @@ public sealed class MainForm : Form
     Control LivePage()
     {
         _live.RowActivated += r => { if (r.Tag is LivePlayer p && (p.IsMe || !p.Incognito)) OpenSheet(p.Puuid, p.Name); };
-        return Stack(_liveTitle, _liveHint, Spacer(4), _live);
+        _finished.RowActivated += r => { if (r.Tag is ValueTuple<string, string> t) OpenSheet(t.Item1, t.Item2); };
+        return Stack(_liveTitle, _liveHint, Spacer(4), _finished, _live);
     }
 
     void OpenSheet(string puuid, string name)
@@ -329,7 +332,11 @@ public sealed class MainForm : Form
         splash.CheckedChanged += (_, _) => { cfg.ShowSplash = splash.Checked; _t.Store.SaveConfig(); };
         flow.Controls.Add(splash);
 
-        var open = new VButton("Ouvrir le dossier des données") { Margin = new Padding(0, 22, 0, 0) };
+        var quit = new VButton("Quitter Looker") { Margin = new Padding(0, 22, 0, 0) };
+        quit.Click += (_, _) => { _quitting = true; Close(); };
+        flow.Controls.Add(quit);
+
+        var open = new VButton("Ouvrir le dossier des données") { Margin = new Padding(0, 10, 0, 0) };
         open.Click += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", Store.Dir) { UseShellExecute = true });
         flow.Controls.Add(open);
 
@@ -348,6 +355,7 @@ public sealed class MainForm : Form
     void ShowLive(List<LivePlayer> players, string title)
     {
         _liveTitle.Text = title;
+        _finished.Visible = false; _live.Visible = true;
         _liveHint.Text = $"Win rate et meilleurs agents sur les 10 dernières parties classiques de chacun. « SMURF ? » = compte de niveau {Tracker.SmurfMaxLevel} ou moins avec de très grosses stats. Clique sur un joueur pour sa fiche.";
         var myTeam = players.FirstOrDefault(p => p.IsMe)?.TeamId;
         var showOthers = _t.Store.Config.ShowLiveRanks;
@@ -385,6 +393,45 @@ public sealed class MainForm : Form
             }
         }
         _live.SetRows(rows);
+    }
+
+    /// <summary>Fin de partie : les 10 joueurs classés selon leur ACS dans la partie.</summary>
+    void ShowFinished(MatchRecord m)
+    {
+        var me = _t.Me;
+        var mine = m.Find(me);
+        if (mine == null) return;
+        bool draw = m.WinningTeam == null, won = mine.TeamId == m.WinningTeam;
+        m.RoundsWon.TryGetValue(mine.TeamId ?? "", out var a);
+        var b = m.RoundsWon.Where(x => x.Key != mine.TeamId).Select(x => x.Value).DefaultIfEmpty(0).Max();
+        _liveTitle.Text = $"Fin de partie · {_t.Store.Map(m.MapId)} · {(draw ? "Égalité" : won ? "Victoire" : "Défaite")} {a}-{b}";
+        _liveHint.Text = "Classement des 10 joueurs selon leur ACS (score de combat moyen) dans cette partie. Clique sur un joueur pour sa fiche.";
+
+        var ranked = m.Players.OrderByDescending(p => p.Acs).ThenByDescending(p => p.Kills).ToList();
+        var otherBest = ranked.FirstOrDefault(p => p.TeamId != ranked[0].TeamId);
+        var rows = new List<CardRow>();
+        for (int i = 0; i < ranked.Count; i++)
+        {
+            var p = ranked[i];
+            bool ally = p.TeamId == mine.TeamId;
+            bool party = mine.PartyId != null && p.PartyId == mine.PartyId;
+            var name = _t.Store.Display(p.Puuid, p.Name, me, party);
+            var nameCell = new Cell { Text = name + (p.Puuid == me ? "  (toi)" : ""), Bold = true, Sub = ally ? "ton équipe" : "adversaire" };
+            if (i == 0) { nameCell.Badge2 = "MVP"; nameCell.Badge2Color = Color.FromArgb(255, 200, 80); }
+            else if (p == otherBest) { nameCell.Badge2 = "MVP ÉQUIPE"; nameCell.Badge2Color = Color.FromArgb(200, 210, 220); }
+            rows.Add(new CardRow(
+                new Cell { Text = $"#{i + 1}", Bold = true, Color = i < 3 ? Color.FromArgb(255, 200, 80) : Theme.Muted },
+                new Cell { Icons = new() { (p.Agent, _t.Store.Agent(p.Agent), "") }, IconSize = 38 },
+                nameCell,
+                new Cell { Text = $"{p.Kills} / {p.Deaths} / {p.Assists}", Sub = $"K/D {Kd(p.Kills, p.Deaths)}" },
+                new Cell { Text = p.Acs.ToString("0"), Bold = true },
+                p.Adr.ToString("0"),
+                p.HsPct.ToString("0") + " %",
+                m.IsRanked ? RankCell(p.Tier, -1) : "–")
+            { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = (p.Puuid, name) });
+        }
+        _finished.SetRows(rows);
+        _live.Visible = false; _finished.Visible = true;
     }
 
     static readonly Color[] PartyColors =
