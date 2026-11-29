@@ -19,6 +19,27 @@ public sealed class Tracker
     public event Action<List<LivePlayer>, string> LiveChanged;   // joueurs, titre (carte / phase)
     public event Action MatchesChanged;
     public event Action ValorantStarted;
+    /// <summary>Valorant s'est fermé ; paramètre = début de la session (ms Unix).</summary>
+    public event Action<long> SessionEnded;
+    long _sessionStartMs;
+
+    /// <summary>Récupère l'évolution du RR des 20 dernières parties classées.</summary>
+    public async Task SyncRrAsync()
+    {
+        if (!Api.Connected) return;
+        var j = await Api.RemoteGetAsync($"{Api.Pd}/mmr/v1/players/{Api.Puuid}/competitiveupdates?startIndex=0&endIndex=20&queue=competitive");
+        if (j?["Matches"] is not System.Text.Json.Nodes.JsonArray arr) return;
+        var pts = arr.Where(x => x != null).Select(x => new RrPoint
+        {
+            MatchId = (string)x["MatchID"],
+            StartMs = (long?)x["MatchStartTime"] ?? 0,
+            Map = (string)x["MapID"],
+            Tier = (int?)x["TierAfterUpdate"] ?? 0,
+            Rr = (int?)x["RankedRatingAfterUpdate"] ?? 0,
+            Earned = (int?)x["RankedRatingEarned"] ?? 0
+        }).Where(p => p.Tier > 0);
+        if (Store.MergeRr(pts)) MatchesChanged?.Invoke();
+    }
     bool _wasRunning;
 
     string _state;
@@ -64,7 +85,21 @@ public sealed class Tracker
     async Task TickCore()
     {
         var running = ValorantRunning();
-        if (running && !_wasRunning) ValorantStarted?.Invoke();
+        if (running && !_wasRunning)
+        {
+            _sessionStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            ValorantStarted?.Invoke();
+        }
+        if (!running && _wasRunning && Api.Connected)
+        {
+            // Valorant vient de se fermer : le client Riot répond encore en général,
+            // on récupère la dernière partie et le RR avant de faire le récap.
+            Status?.Invoke("Valorant fermé, dernière mise à jour…");
+            await SyncHistoryAsync(5);
+            await SyncRrAsync();
+            if (_sessionStartMs > 0) SessionEnded?.Invoke(_sessionStartMs);
+            _sessionStartMs = 0;
+        }
         _wasRunning = running;
         if (!running)
         {
@@ -89,7 +124,7 @@ public sealed class Tracker
             Status?.Invoke($"Connecté ({Api.Region.ToUpperInvariant()}).");
         }
 
-        if (!_historySynced) { _historySynced = true; await SyncHistoryAsync(20); }
+        if (!_historySynced) { _historySynced = true; await SyncHistoryAsync(20); await SyncRrAsync(); }
         if (Demo && !_demoDone) await RunDemoAsync();
 
         var state = await Api.GetLoopStateAsync();
@@ -128,7 +163,7 @@ public sealed class Tracker
         {
             var added = await SyncHistoryAsync(5);
             _syncAttempts++;
-            if (added > 0) await RefreshMyRankAsync();
+            if (added > 0) { await RefreshMyRankAsync(); await SyncRrAsync(); }
             if (added > 0 || _syncAttempts >= 6) _pendingSync = false;
             else _nextSync = DateTime.UtcNow.AddSeconds(30);
         }
@@ -353,12 +388,8 @@ public sealed class Tracker
     void ApplyGames(LivePlayer p)
     {
         if (!p.IsMe && p.Incognito) { p.Games = 0; return; }
-        List<AgentGame> games;
-        lock (Store.GamesLock)
-        {
-            if (!Store.Games.TryGetValue(p.Puuid, out var pg) || pg.Games.Count == 0) return;
-            games = pg.Games.OrderByDescending(g => g.StartMs).Take(Math.Max(RecentGames, 20)).ToList();
-        }
+        var games = Store.RecentGames(p.Puuid, 20);
+        if (games.Count == 0) return;
         var recent = games.Take(RecentGames).ToList();
         p.Games = recent.Count;
         p.Wins = recent.Count(g => g.Won);
@@ -368,55 +399,71 @@ public sealed class Tracker
             .Where(x => x.wins > 0)
             .OrderByDescending(x => x.wins).ThenBy(x => x.games)
             .Take(3).ToList();
+
+        var withStats = recent.Where(g => g.HasStats).ToList();
+        if (withStats.Count > 0)
+        {
+            int k = withStats.Sum(g => g.K), d = withStats.Sum(g => g.D);
+            p.Kd = d > 0 ? (double)k / d : k;
+            p.Acs = (double)withStats.Sum(g => g.Score) / Math.Max(1, withStats.Sum(g => g.Rounds));
+        }
+        // Alerte smurf : compte de petit niveau qui écrase ses dernières parties.
+        p.Smurf = !p.IsMe && !p.HideLevel && p.Level > 0 && p.Level <= SmurfMaxLevel && withStats.Count >= 3
+                  && (p.Kd >= 1.5 || p.Acs >= 280);
     }
 
-    /// <summary>Charge les dernières parties "classiques" d'un joueur. Renvoie true si on a des données.</summary>
-    async Task<bool> LoadRecentGamesAsync(string puuid, CancellationToken ct)
+    public const int SmurfMaxLevel = 50;
+
+    /// <summary>
+    /// Charge les dernières parties "classiques" d'un joueur (count au maximum).
+    /// Une partie déjà téléchargée n'est jamais redemandée. Renvoie true si on a des données.
+    /// </summary>
+    public async Task<bool> LoadRecentGamesAsync(string puuid, CancellationToken ct, int count = RecentGames)
     {
         lock (Store.GamesLock)
-            if (Store.Games.TryGetValue(puuid, out var pg) && (DateTime.UtcNow - pg.UpdatedUtc).TotalHours < 6)
+            if (Store.Games.TryGetValue(puuid, out var pg) && pg.Depth >= count && (DateTime.UtcNow - pg.UpdatedUtc).TotalHours < 6)
                 return pg.Games.Count > 0;
+        if (!Api.Connected) return Store.RecentGames(puuid, 1).Count > 0;
 
-        var h = await Api.GetHistoryAsync(puuid, 0, 20);
+        var h = await Api.GetHistoryAsync(puuid, 0, Math.Min(25, count + 10));
         if (h?["History"] is not JsonArray arr) return false;
         int fetched = 0;
         foreach (var e in arr)
         {
             ct.ThrowIfCancellationRequested();
-            if (fetched >= RecentGames) break;
+            if (fetched >= count) break;
             var id = (string)e?["MatchID"];
             if (id == null || !Store.StandardQueue((string)e["QueueID"])) continue;
             fetched++;
             bool known;
-            lock (Store.GamesLock) known = _fetchedDetails.Contains(id) ||
-                (Store.Games.TryGetValue(puuid, out var pg) && pg.Games.Any(g => g.MatchId == id));
-            if (known) continue;
+            lock (Store.GamesLock) known = _fetchedDetails.Contains(id);
+            if (known || Store.HasGame(puuid, id)) continue;
             var d = await Api.GetMatchDetailsAsync(id);
             lock (Store.GamesLock) _fetchedDetails.Add(id);
-            if (d != null) AddGamesFromDetails(d);
+            var rec = d == null ? null : ParseMatch(d);
+            if (rec != null) Store.AddGamesFrom(rec);
             await Task.Delay(300, ct);
         }
         lock (Store.GamesLock)
         {
             if (!Store.Games.TryGetValue(puuid, out var pg)) Store.Games[puuid] = pg = new PlayerGames();
             pg.UpdatedUtc = DateTime.UtcNow;
+            pg.Depth = Math.Max(pg.Depth, count);
             return pg.Games.Count > 0;
         }
     }
 
-    /// <summary>Une seule partie sert pour les 10 joueurs qui y étaient (les groupes coûtent donc moins cher).</summary>
-    void AddGamesFromDetails(JsonNode d)
+    /// <summary>Rang actuel / pic d'un joueur (mis en cache 15 min).</summary>
+    public async Task<(int now, int peak, int rr)?> GetRankAsync(string puuid)
     {
-        var info = d["matchInfo"];
-        if (info == null) return;
-        string winner = null;
-        if (d["teams"] is JsonArray teams)
-            foreach (var t in teams) if ((bool?)t?["won"] == true) winner = (string)t["teamId"];
-        if (d["players"] is not JsonArray players) return;
-        Store.AddGamesFrom((string)info["matchId"], (long?)info["gameStartMillis"] ?? 0, (string)info["queueID"],
-            players.Where(p => p != null).Select(p => ((string)p["subject"], (string)p["characterId"], (string)p["teamId"] == winner, (string)p["partyId"])));
+        if (_mmrCache.TryGetValue(puuid, out var c) && (DateTime.UtcNow - c.at).TotalMinutes < 15) return (c.now, c.peak, c.rr);
+        if (!Api.Connected) return null;
+        var mmr = await Api.GetMmrAsync(puuid);
+        if (mmr == null) return null;
+        var r = ParseMmr(mmr);
+        _mmrCache[puuid] = (DateTime.UtcNow, r.now, r.peak, r.rr);
+        return r;
     }
-
     // ---------- Historique ----------
 
     /// <summary>Récupère les dernières parties absentes du stockage local. Renvoie le nombre ajouté.</summary>

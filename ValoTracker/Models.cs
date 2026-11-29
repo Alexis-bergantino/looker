@@ -47,6 +47,18 @@ public sealed class KnownPlayer
     public bool Incognito { get; set; }
 }
 
+/// <summary>Évolution du RR après une partie classée.</summary>
+public sealed class RrPoint
+{
+    public string MatchId { get; set; }
+    public long StartMs { get; set; }
+    public string Map { get; set; }
+    public int Tier { get; set; }
+    public int Rr { get; set; }
+    public int Earned { get; set; }
+    public int Value => Tier * 100 + Rr;   // valeur continue pour la courbe
+}
+
 /// <summary>Un joueur affiché dans l'onglet "Partie en cours".</summary>
 public sealed class LivePlayer
 {
@@ -67,6 +79,9 @@ public sealed class LivePlayer
     public int Wins;
     public int PartyGroup;      // 0 = seul, sinon numéro du groupe (duo, trio…)
     public int PartySize;
+    public double Kd = -1;      // K/D récent (-1 = inconnu)
+    public double Acs = -1;
+    public bool Smurf;          // petit niveau de compte + très grosses stats récentes
 }
 
 /// <summary>Une partie d'un joueur quelconque, réduite à ce qu'il faut pour son win rate et ses agents.</summary>
@@ -77,11 +92,22 @@ public sealed class AgentGame
     public bool Won { get; set; }
     public string PartyId { get; set; }
     public long StartMs { get; set; }
+    public string Queue { get; set; }
+    public string Map { get; set; }
+    public int K { get; set; }
+    public int D { get; set; }
+    public int A { get; set; }
+    public int Score { get; set; }
+    public int Rounds { get; set; }
+    public int MyRounds { get; set; }    // rounds gagnés par son équipe
+    public int TheirRounds { get; set; }
+    public bool HasStats => Rounds > 0;
 }
 
 public sealed class PlayerGames
 {
     public DateTime UpdatedUtc { get; set; }
+    public int Depth { get; set; }        // nombre de parties récentes déjà examinées
     public List<AgentGame> Games { get; set; } = new();
 }
 

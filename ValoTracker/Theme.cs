@@ -121,6 +121,8 @@ public sealed class Cell
     public int IconSize = 26;
     public string Badge;               // petite pastille après le texte (ex. groupe)
     public Color BadgeColor;
+    public string Badge2;              // 2e pastille sans maillon (ex. smurf)
+    public Color Badge2Color;
 
     public static implicit operator Cell(string s) => new() { Text = s ?? "" };
 }
@@ -316,8 +318,10 @@ public sealed class CardList : Panel
         }
 
         var font = cell.Bold || strong ? Theme.BodyBold : Theme.Body;
-        int badgeW = 0;
-        if (cell.Badge != null) badgeW = TextRenderer.MeasureText(g, cell.Badge, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width + 30;
+        var badges = new List<(string text, Color color, bool link)>();
+        if (cell.Badge != null) badges.Add((cell.Badge, cell.BadgeColor, true));
+        if (cell.Badge2 != null) badges.Add((cell.Badge2, cell.Badge2Color, false));
+        int badgeW = badges.Sum(b => TextRenderer.MeasureText(g, b.text, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width + (b.link ? 30 : 22));
         int textW = Math.Min(TextRenderer.MeasureText(g, cell.Text, font, Size.Empty, TextFormatFlags.NoPadding).Width + 2, Math.Max(20, r.Width - badgeW));
         int lineY = cell.Sub != null ? cy - 9 : cy;
         if (cell.Sub != null)
@@ -326,22 +330,24 @@ public sealed class CardList : Panel
             TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X, cy + 1, r.Width, 18), Theme.Muted, L);
         }
         else TextRenderer.DrawText(g, cell.Text, font, new Rectangle(r.X, r.Y, textW, r.Height), color, L);
-        if (cell.Badge != null)
+        int bx = r.X + textW + 8;
+        foreach (var (text, bc, link) in badges)
         {
-            int bx = r.X + textW + 8;
-            var size = TextRenderer.MeasureText(g, cell.Badge, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding);
-            var br = new Rectangle(bx, lineY - 10, size.Width + 22, 20);
-            Theme.FillRound(g, Theme.Alpha(cell.BadgeColor, 50), br, 10);
-            // petit maillon : deux anneaux entrelacés
-            using (var pen = new Pen(cell.BadgeColor, 1.4f))
-            {
-                g.DrawEllipse(pen, bx + 5, lineY - 3, 6, 6);
-                g.DrawEllipse(pen, bx + 9, lineY - 3, 6, 6);
-            }
-            TextRenderer.DrawText(g, cell.Badge, Theme.SmallBold, new Rectangle(bx + 18, br.Y, size.Width + 4, br.Height), cell.BadgeColor,
+            var size = TextRenderer.MeasureText(g, text, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding);
+            int pad = link ? 18 : 9;
+            var br = new Rectangle(bx, lineY - 10, size.Width + pad + 9, 20);
+            Theme.FillRound(g, Theme.Alpha(bc, 50), br, 10);
+            if (link)
+                using (var pen = new Pen(bc, 1.4f))
+                {
+                    // petit maillon : deux anneaux entrelacés
+                    g.DrawEllipse(pen, bx + 5, lineY - 3, 6, 6);
+                    g.DrawEllipse(pen, bx + 9, lineY - 3, 6, 6);
+                }
+            TextRenderer.DrawText(g, text, Theme.SmallBold, new Rectangle(bx + pad, br.Y, size.Width + 4, br.Height), bc,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
-    }
+            bx += br.Width + 6;
+        }    }
 }
 
 // ================== Navigation, tuiles, boutons ==================
@@ -372,6 +378,71 @@ public sealed class NavButton : Control
         else if (_hover) Theme.FillRound(g, Theme.Surface, pill, 17);
         var c = _active ? Color.White : _hover ? Theme.Text : Theme.Muted;
         TextRenderer.DrawText(g, Text, Font, Rectangle.Round(pill), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
+/// <summary>Interrupteur à glisser (remplace une case à cocher), avec une courte animation.</summary>
+public sealed class Toggle : Control
+{
+    bool _checked, _hover;
+    float _pos;                                   // 0 = éteint, 1 = allumé
+    readonly System.Windows.Forms.Timer _anim = new() { Interval = 15 };
+    public event EventHandler CheckedChanged;
+
+    public bool Checked
+    {
+        get => _checked;
+        set { if (_checked == value) return; _checked = value; _anim.Start(); CheckedChanged?.Invoke(this, EventArgs.Empty); }
+    }
+
+    public Toggle()
+    {
+        Font = Theme.Body; Cursor = Cursors.Hand; BackColor = Theme.Bg;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        _anim.Tick += (_, _) =>
+        {
+            float target = _checked ? 1 : 0;
+            _pos += Math.Sign(target - _pos) * 0.2f;
+            if (Math.Abs(_pos - target) < 0.2f) { _pos = target; _anim.Stop(); }
+            Invalidate();
+        };
+        Height = 30;
+    }
+
+    /// <summary>État initial sans animation ni événement.</summary>
+    public bool Initial { set { _checked = value; _pos = value ? 1 : 0; Invalidate(); } }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        Width = 56 + TextRenderer.MeasureText(Text, Font).Width + 4;
+    }
+
+    protected override void OnClick(EventArgs e) { base.OnClick(e); Checked = !Checked; }
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); }
+
+    static Color Mix(Color a, Color b, float k) => Color.FromArgb(
+        (int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var track = new RectangleF(1, (Height - 22) / 2f, 42, 22);
+        var off = _hover ? Theme.SurfaceHi : Theme.Border;
+        Theme.FillRound(g, Mix(off, Theme.Red, _pos), track, 11);
+        float kx = track.X + 3 + _pos * (track.Width - 22);
+        using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, kx, track.Y + 3, 16, 16);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(54, 0, Width - 54, Height), _checked ? Theme.Text : Theme.Muted,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _anim.Dispose();
+        base.Dispose(disposing);
     }
 }
 

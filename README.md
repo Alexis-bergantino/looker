@@ -1,4 +1,4 @@
-# Looker (v0.2)
+﻿# Looker (v2.0)
 
 Petite appli Windows native qui suit tes stats Valorant et celles des joueurs de tes parties, en consommant presque rien pendant que tu joues.
 
@@ -17,10 +17,15 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
 ## Onglets
 
 - **Partie en cours** : dès la sélection d'agent, chaque joueur avec son agent, son rang de l'acte en cours, son pic, son win rate et ses 3 agents qui gagnent le plus (sur ses 10 dernières parties classiques), plus ton bilan passé avec ou contre lui.
+  Badges : **DUO / TRIO / GROUPE** (joueurs qui jouent ensemble) et **SMURF ?** (compte de niveau 50 ou moins avec un K/D ≥ 1,5 ou un ACS ≥ 280 sur ses dernières parties).
 - **10 dernières** : tuiles (rang, victoires, K/D, K/D/A, ACS, ADR, headshots, agent favori) + la liste des parties. Clic sur une partie = tableau des scores.
+- **Progression** : courbe du RR sur tes dernières parties classées (survol = détail de chaque partie), RR gagné ou perdu, bilan, meilleur rang atteint.
+- **Cartes** : win rate, bilan, K/D, ACS et HS% sur chaque carte, filtrable par mode.
 - **Historique** : toutes les parties enregistrées, filtre par mode.
 - **Joueurs** : les joueurs croisés au moins 2 fois, ton bilan avec et contre eux, leur win rate.
-- **Réglages** : serveur détecté automatiquement, ouverture automatique avec Valorant, animation d'ouverture, affichage des stats des autres.
+- **Fiche joueur** : clic sur un joueur (en partie, dans un tableau des scores ou dans Joueurs) pour voir ses 20 dernières parties, ses agents et ses cartes. Jamais pour un joueur masqué.
+- **Récap de session** : quand Valorant se ferme, une carte en bas à droite résume la session (victoires/défaites, RR, meilleure partie).
+- **Réglages** (interrupteurs) : serveur détecté automatiquement, ouverture automatique avec Valorant, récap de session, animation d'ouverture, affichage des stats des autres.
 
 ## Sources de données
 

@@ -51,24 +51,71 @@ public sealed class Store
         var cutoff = DateTimeOffset.UtcNow.AddDays(-60).ToUnixTimeMilliseconds();
         foreach (var k in Games.Where(kv => kv.Value.Games.All(g => g.StartMs < cutoff)).Select(kv => kv.Key).ToList())
             Games.Remove(k);
-        foreach (var m in Matches.Values) AddGamesFrom(m.MatchId, m.StartMs, m.Queue,
-            m.Players.Select(p => (p.Puuid, p.Agent, p.TeamId == m.WinningTeam, p.PartyId)));
+        foreach (var m in Matches.Values) AddGamesFrom(m);
+        Rr = Read<List<RrPoint>>(RrFile) ?? new();
+    }
+
+    // ---------- Courbe de RR ----------
+    static readonly string RrFile = Path.Combine(Dir, "rr.json");
+    public List<RrPoint> Rr { get; private set; } = new();
+
+    public bool MergeRr(IEnumerable<RrPoint> points)
+    {
+        bool changed = false;
+        foreach (var p in points)
+            if (p.MatchId != null && !Rr.Any(x => x.MatchId == p.MatchId)) { Rr.Add(p); changed = true; }
+        if (changed)
+        {
+            Rr = Rr.OrderBy(x => x.StartMs).TakeLast(500).ToList();
+            Write(RrFile, Rr);
+        }
+        return changed;
+    }
+
+    /// <summary>Ajoute les parties de tous les joueurs d'un match enregistré.</summary>
+    public void AddGamesFrom(MatchRecord m)
+    {
+        foreach (var p in m.Players)
+        {
+            m.RoundsWon.TryGetValue(p.TeamId ?? "", out var mine);
+            var theirs = m.RoundsWon.Where(x => x.Key != p.TeamId).Select(x => x.Value).DefaultIfEmpty(0).Max();
+            AddGame(p.Puuid, new AgentGame
+            {
+                MatchId = m.MatchId, StartMs = m.StartMs, Queue = m.Queue, Map = m.MapId, Agent = p.Agent,
+                Won = p.TeamId == m.WinningTeam, PartyId = p.PartyId, K = p.Kills, D = p.Deaths, A = p.Assists,
+                Score = p.Score, Rounds = p.Rounds, MyRounds = mine, TheirRounds = theirs
+            });
+        }
     }
 
     /// <summary>Queues prises en compte pour le win rate et les agents (pas de combat à mort, etc.).</summary>
     public static bool StandardQueue(string q) => q is "competitive" or "unrated" or "swiftplay" or "premier";
 
-    public void AddGamesFrom(string matchId, long startMs, string queue, IEnumerable<(string puuid, string agent, bool won, string partyId)> players)
+    /// <summary>Retient une partie (classique) d'un joueur ; complète une entrée existante sans statistiques.</summary>
+    public void AddGame(string puuid, AgentGame g)
     {
-        if (!StandardQueue(queue)) return;
+        if (puuid == null || !StandardQueue(g.Queue)) return;
         lock (GamesLock)
-            foreach (var (puuid, agent, won, partyId) in players)
-            {
-                if (puuid == null) continue;
-                if (!Games.TryGetValue(puuid, out var pg)) Games[puuid] = pg = new PlayerGames();
-                if (pg.Games.Any(g => g.MatchId == matchId)) continue;
-                pg.Games.Add(new AgentGame { MatchId = matchId, Agent = agent, Won = won, StartMs = startMs, PartyId = partyId });
-            }
+        {
+            if (!Games.TryGetValue(puuid, out var pg)) Games[puuid] = pg = new PlayerGames();
+            var i = pg.Games.FindIndex(x => x.MatchId == g.MatchId);
+            if (i >= 0) { if (!pg.Games[i].HasStats && g.HasStats) pg.Games[i] = g; return; }
+            pg.Games.Add(g);
+        }
+    }
+
+    public bool HasGame(string puuid, string matchId)
+    {
+        lock (GamesLock)
+            return Games.TryGetValue(puuid, out var pg) && pg.Games.Any(g => g.MatchId == matchId && g.HasStats);
+    }
+
+    public List<AgentGame> RecentGames(string puuid, int count)
+    {
+        lock (GamesLock)
+            return Games.TryGetValue(puuid, out var pg)
+                ? pg.Games.OrderByDescending(g => g.StartMs).Take(count).ToList()
+                : new List<AgentGame>();
     }
 
     public void SaveGames() { lock (GamesLock) Write(GamesFile, Games); }
@@ -89,7 +136,7 @@ public sealed class Store
     public void SaveMatch(MatchRecord m)
     {
         Matches[m.MatchId] = m;
-        AddGamesFrom(m.MatchId, m.StartMs, m.Queue, m.Players.Select(p => (p.Puuid, p.Agent, p.TeamId == m.WinningTeam, p.PartyId)));
+        AddGamesFrom(m);
         Write(Path.Combine(MatchDir, m.MatchId + ".json"), m);
     }
 
@@ -164,6 +211,8 @@ public sealed class Config
     public bool MinimizeToTray { get; set; } = true;
     /// <summary>Jouer l'animation d'ouverture.</summary>
     public bool ShowSplash { get; set; } = true;
+    /// <summary>Afficher un récap quand Valorant se ferme.</summary>
+    public bool SessionRecap { get; set; } = true;
     /// <summary>Looker démarre discrètement avec Windows et s'ouvre tout seul quand Valorant se lance.</summary>
     public bool OpenWithValorant { get; set; }
 }

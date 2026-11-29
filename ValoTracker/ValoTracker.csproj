@@ -8,7 +8,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>Looker</AssemblyName><Product>Looker</Product>
     <RootNamespace>ValoTracker</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>2.0.0</Version>
     <!-- Tourne sur le runtime .NET 6 ou sur un plus récent (8, 9...) s'il est installé -->
     <RollForward>Major</RollForward>
     <!-- Réglages pour une empreinte mémoire/CPU minimale -->
