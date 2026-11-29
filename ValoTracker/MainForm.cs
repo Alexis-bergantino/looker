@@ -86,8 +86,13 @@ public sealed class MainForm : Form
         _tray.Icon = Brand.AppIcon;
         _tray.Text = "Looker";
         _tray.Visible = !TestMode;
-        // Clic gauche ou droit sur l'icône = ouvrir Looker. Pour quitter : bouton dans Réglages.
-        _tray.MouseUp += (_, e) => { if (e.Button is MouseButtons.Left or MouseButtons.Right) RestoreFromTray(); };
+        // Clic gauche = ouvrir Looker ; clic droit = petit menu (Ouvrir / Quitter) aux couleurs de l'appli.
+        _tray.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) RestoreFromTray(); };
+        var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false, Font = Theme.BodyBold, Padding = new Padding(4) };
+        menu.Items.Add(new ToolStripMenuItem("Ouvrir Looker", null, (_, _) => RestoreFromTray()) { ForeColor = Theme.Text, Padding = new Padding(8, 6, 8, 6) });
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(new ToolStripMenuItem("Quitter", null, (_, _) => { _quitting = true; Close(); }) { ForeColor = Theme.Red, Padding = new Padding(8, 6, 8, 6) });
+        _tray.ContextMenuStrip = menu;
 
         _t.Status += s => Ui(() => _status.Text = s);
         _t.LiveChanged += (p, title) => Ui(() => ShowLive(p, title));
@@ -138,7 +143,7 @@ public sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
-            _tray.ShowBalloonTip(2000, "Looker", "Toujours actif ici. Clique sur l'icône pour revenir, ou Réglages > Quitter Looker.", ToolTipIcon.None);
+            _tray.ShowBalloonTip(2000, "Looker", "Toujours actif ici. Clic sur l'icône pour revenir, clic droit > Quitter pour fermer.", ToolTipIcon.None);
             Theme.TrimMemory();
             return;
         }

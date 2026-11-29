@@ -567,3 +567,41 @@ public sealed class VButton : Control
         TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
+
+/// <summary>Menu contextuel sombre (icône de notification).</summary>
+public sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+{
+    public DarkMenuRenderer() : base(new Colors()) { RoundedEdges = true; }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = new RectangleF(2, 1, e.Item.Width - 4, e.Item.Height - 2);
+        if (e.Item.Selected) Theme.FillRound(g, Theme.SurfaceHi, r, 8);
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.ForeColor;
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+        using var p = new Pen(Theme.Border);
+        int y = e.Item.Height / 2;
+        e.Graphics.DrawLine(p, 8, y, e.Item.Width - 8, y);
+    }
+
+    sealed class Colors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Theme.Surface;
+        public override Color MenuBorder => Theme.Border;
+        public override Color MenuItemBorder => Color.Transparent;
+        public override Color MenuItemSelected => Theme.SurfaceHi;
+        public override Color ImageMarginGradientBegin => Theme.Surface;
+        public override Color ImageMarginGradientMiddle => Theme.Surface;
+        public override Color ImageMarginGradientEnd => Theme.Surface;
+    }
+}
