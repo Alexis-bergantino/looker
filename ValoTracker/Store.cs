@@ -171,7 +171,8 @@ public sealed class Store
         bool blank = string.IsNullOrEmpty(name) || name == "#";
         if (puuid == me || sameParty) return blank ? (sameParty ? "Coéquipier de groupe" : "?") : name;
         if (k?.Incognito == true) return "Joueur masqué";
-        return string.IsNullOrEmpty(name) || name == "#" ? "Joueur masqué" : name;
+        // Riot anonymise tous les pseudos dans l'historique : on n'a le nom que si on l'a vu en partie (pseudo visible).
+        return string.IsNullOrEmpty(name) || name == "#" ? "Pseudo inconnu" : name;
     }
 
     public string Agent(string id) => id != null && AgentNames.TryGetValue(id.ToLowerInvariant(), out var n) ? n : "?";
