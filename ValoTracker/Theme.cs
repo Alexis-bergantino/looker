@@ -1,0 +1,498 @@
+﻿using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+
+namespace ValoTracker;
+
+/// <summary>Palette et contrôles dessinés à la main dans l'esprit de l'interface Valorant.</summary>
+public static class Theme
+{
+    public static readonly Color Bg = Color.FromArgb(15, 25, 35);        // #0F1923
+    public static readonly Color Surface = Color.FromArgb(25, 37, 49);
+    public static readonly Color SurfaceHi = Color.FromArgb(33, 48, 63);
+    public static readonly Color Border = Color.FromArgb(38, 52, 66);
+    public static readonly Color Red = Color.FromArgb(255, 70, 85);      // #FF4655
+    public static readonly Color Text = Color.FromArgb(236, 232, 225);   // #ECE8E1
+    public static readonly Color Muted = Color.FromArgb(139, 151, 163);
+    public static readonly Color Ally = Color.FromArgb(61, 217, 179);
+    public static readonly Color Enemy = Red;
+    public static readonly Color Win = Color.FromArgb(61, 217, 179);
+    public static readonly Color Loss = Red;
+
+    static readonly string Display = FontFamily.Families.Any(f => f.Name == "Bahnschrift") ? "Bahnschrift" : "Segoe UI";
+    public static readonly Font Body = new("Segoe UI", 9.75f);
+    public static readonly Font BodyBold = new("Segoe UI Semibold", 10.25f);
+    public static readonly Font Small = new("Segoe UI", 8.25f);
+    public static readonly Font SmallBold = new("Segoe UI Semibold", 8.25f);
+    public static readonly Font Nav = new(Display, 10.5f, FontStyle.Bold);
+    public static readonly Font Title = new(Display, 17f, FontStyle.Bold);
+    public static readonly Font Section = new(Display, 10f, FontStyle.Bold);
+    public static readonly Font Big = new(Display, 22f, FontStyle.Bold);
+    public static readonly Font Huge = new(Display, 30f, FontStyle.Bold);
+
+    public static Color TierColor(int t) => t switch
+    {
+        <= 2 => Muted,
+        <= 5 => Color.FromArgb(150, 150, 150),
+        <= 8 => Color.FromArgb(200, 145, 90),
+        <= 11 => Color.FromArgb(200, 210, 215),
+        <= 14 => Color.FromArgb(235, 190, 75),
+        <= 17 => Color.FromArgb(70, 195, 210),
+        <= 20 => Color.FromArgb(195, 145, 245),
+        <= 23 => Color.FromArgb(70, 205, 130),
+        <= 26 => Color.FromArgb(240, 85, 110),
+        _ => Color.FromArgb(255, 240, 170)
+    };
+
+    public static Color Alpha(Color c, int a) => Color.FromArgb(a, c);
+
+    public static GraphicsPath Round(RectangleF r, float radius)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        if (d <= 0.5f) { p.AddRectangle(r); return p; }
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    public static void FillRound(Graphics g, Color c, RectangleF r, float radius)
+    {
+        using var path = Round(r, radius);
+        using var b = new SolidBrush(c);
+        g.FillPath(b, path);
+    }
+
+    /// <summary>Petite étiquette arrondie colorée (rang, résultat, win rate…).</summary>
+    public static int Pill(Graphics g, string text, Font f, Color c, int x, int centerY)
+    {
+        var size = TextRenderer.MeasureText(g, text, f, Size.Empty, TextFormatFlags.NoPadding);
+        var r = new Rectangle(x, centerY - 12, size.Width + 18, 24);
+        FillRound(g, Alpha(c, 40), r, 12);
+        TextRenderer.DrawText(g, text, f, r, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        return r.Width;
+    }
+
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string app, string id);
+    [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+    /// <summary>Barre de titre sombre et coins arrondis (Windows 11).</summary>
+    public static void DarkTitleBar(Form f)
+    {
+        try
+        {
+            int on = 1; DwmSetWindowAttribute(f.Handle, 20, ref on, 4);
+            int color = Bg.R | (Bg.G << 8) | (Bg.B << 16); DwmSetWindowAttribute(f.Handle, 35, ref color, 4);
+        }
+        catch { }
+    }
+
+    public static void RoundCorners(Form f)
+    {
+        try { int round = 2; DwmSetWindowAttribute(f.Handle, 33, ref round, 4); } catch { }
+    }
+
+    /// <summary>Rend au système la mémoire inutilisée (après le démarrage, et quand l'appli passe en arrière-plan).</summary>
+    public static void TrimMemory()
+    {
+        try
+        {
+            GC.Collect(2, GCCollectionMode.Optimized, false);
+            using var p = System.Diagnostics.Process.GetCurrentProcess();
+            EmptyWorkingSet(p.Handle);
+        }
+        catch { }
+    }
+}
+
+// ================== Liste de "cartes" ==================
+
+public sealed class Cell
+{
+    public string Text = "";
+    public string Sub;                 // 2e ligne grise sous le texte
+    public Color? Color;
+    public bool Pill;
+    public bool Bold;
+    public List<(string agent, string name, string suffix)> Icons;
+    public int IconSize = 26;
+    public string Badge;               // petite pastille après le texte (ex. groupe)
+    public Color BadgeColor;
+
+    public static implicit operator Cell(string s) => new() { Text = s ?? "" };
+}
+
+public sealed class CardRow
+{
+    public Cell[] Cells;
+    public Color Accent = Color.Empty;
+    public bool Strong;
+    public object Tag;
+    public string Section;             // si renseigné : ligne de titre de section
+    public CardRow(params Cell[] cells) { Cells = cells; }
+    public static CardRow Heading(string text, Color accent) => new() { Section = text, Accent = accent };
+}
+
+/// <summary>Liste verticale de cartes arrondies, dessinée à la main (aucun contrôle Windows par ligne).</summary>
+public sealed class CardList : Panel
+{
+    readonly (string label, int width)[] _cols;
+    List<CardRow> _rows = new();
+    int _hover = -1;
+    public int RowHeight { get; set; } = 54;
+    public int Gap { get; set; } = 6;
+    const int HeaderH = 28, SectionH = 38;
+
+    public event Action<CardRow> RowActivated;
+    public string Empty { get; set; } = "";
+
+    public CardList(params (string label, int width)[] cols)
+    {
+        _cols = cols;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Bg; Dock = DockStyle.Fill; AutoScroll = true;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.SetWindowTheme(Handle, "DarkMode_Explorer", null);
+    }
+
+    public void SetRows(List<CardRow> rows)
+    {
+        _rows = rows;
+        _hover = -1;
+        int h = HeaderH + rows.Sum(r => r.Section != null ? SectionH : RowHeight + Gap) + 8;
+        AutoScrollMinSize = new Size(0, h);
+        Invalidate();
+    }
+
+    public void Repaint() => Invalidate();
+
+    protected override void OnScroll(ScrollEventArgs se) { base.OnScroll(se); Invalidate(); }
+    protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(); }
+
+    int RowTop(int index)
+    {
+        int y = HeaderH;
+        for (int i = 0; i < index; i++) y += _rows[i].Section != null ? SectionH : RowHeight + Gap;
+        return y + AutoScrollPosition.Y;
+    }
+
+    int HitTest(int mouseY)
+    {
+        if (mouseY < HeaderH) return -1;
+        int y = HeaderH + AutoScrollPosition.Y;
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            int h = _rows[i].Section != null ? SectionH : RowHeight + Gap;
+            if (mouseY >= y && mouseY < y + h) return _rows[i].Section != null ? -1 : i;
+            y += h;
+        }
+        return -1;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var h = HitTest(e.Y);
+        if (h != _hover) { _hover = h; Invalidate(); Cursor = h >= 0 && RowActivated != null && _rows[h].Tag != null ? Cursors.Hand : Cursors.Default; }
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (_hover != -1) { _hover = -1; Invalidate(); } }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        var h = HitTest(e.Y);
+        if (h >= 0) RowActivated?.Invoke(_rows[h]);
+    }
+
+    int[] ColumnX(int width)
+    {
+        var xs = new int[_cols.Length + 1];
+        int x = 18;
+        for (int i = 0; i < _cols.Length; i++) { xs[i] = x; x += _cols[i].width; }
+        xs[^1] = Math.Max(x, width - 12);
+        return xs;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        int w = ClientSize.Width;
+        var xs = ColumnX(w);
+        const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+        if (_rows.Count == 0 && Empty.Length > 0)
+            TextRenderer.DrawText(g, Empty, Theme.Body, new Rectangle(18, HeaderH + 10, w - 36, 40), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.WordBreak);
+
+        int y = HeaderH + AutoScrollPosition.Y;
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            if (row.Section != null)
+            {
+                if (y + SectionH > 0 && y < Height)
+                {
+                    Theme.FillRound(g, row.Accent, new RectangleF(4, y + 16, 8, 8), 4);
+                    TextRenderer.DrawText(g, row.Section, Theme.Section, new Rectangle(20, y + 8, w - 40, 24), Theme.Text, L);
+                }
+                y += SectionH;
+                continue;
+            }
+            if (y + RowHeight > 0 && y < Height)
+            {
+                var card = new RectangleF(0, y, w - 1, RowHeight);
+                Theme.FillRound(g, i == _hover ? Theme.SurfaceHi : Theme.Surface, card, 12);
+                if (row.Accent != Color.Empty) Theme.FillRound(g, row.Accent, new RectangleF(6, y + 12, 4, RowHeight - 24), 2);
+
+                for (int c = 0; c < row.Cells.Length && c < _cols.Length; c++)
+                {
+                    var cell = row.Cells[c];
+                    if (cell == null) continue;
+                    var r = new Rectangle(xs[c], y, xs[c + 1] - xs[c] - 10, RowHeight);
+                    DrawCell(g, cell, r, row.Strong, L);
+                }
+            }
+            y += RowHeight + Gap;
+        }
+
+        // En-tête collé en haut
+        using (var hb = new SolidBrush(Theme.Bg)) g.FillRectangle(hb, 0, 0, w, HeaderH);
+        for (int c = 0; c < _cols.Length; c++)
+            TextRenderer.DrawText(g, _cols[c].label.ToUpperInvariant(), Theme.SmallBold, new Rectangle(xs[c], 0, xs[c + 1] - xs[c], HeaderH - 6), Theme.Muted, L);
+    }
+
+    static void DrawCell(Graphics g, Cell cell, Rectangle r, bool strong, TextFormatFlags L)
+    {
+        var color = cell.Color ?? Theme.Text;
+        int cy = r.Top + r.Height / 2;
+
+        if (cell.Icons != null)
+        {
+            int x = r.X;
+            foreach (var (agent, name, suffix) in cell.Icons)
+            {
+                if (x > r.Right - 10) break;
+                var img = AgentIcons.Get(agent);
+                if (img != null)
+                {
+                    var ir = new Rectangle(x, cy - cell.IconSize / 2, cell.IconSize, cell.IconSize);
+                    using (var clip = Theme.Round(ir, cell.IconSize / 3f)) { g.SetClip(clip); g.DrawImage(img, ir); g.ResetClip(); }
+                    x += cell.IconSize + 5;
+                }
+                else if (!string.IsNullOrEmpty(name))
+                {
+                    var tw = TextRenderer.MeasureText(g, name, Theme.Body, Size.Empty, TextFormatFlags.NoPadding).Width;
+                    TextRenderer.DrawText(g, name, Theme.Body, new Rectangle(x, r.Top, tw + 2, r.Height), Theme.Text, L);
+                    x += tw + 4;
+                }
+                if (!string.IsNullOrEmpty(suffix))
+                {
+                    var tw = TextRenderer.MeasureText(g, suffix, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width;
+                    TextRenderer.DrawText(g, suffix, Theme.SmallBold, new Rectangle(x, r.Top, tw + 2, r.Height), cell.Color ?? Theme.Muted, L);
+                    x += tw;
+                }
+                x += 14;
+            }
+            return;
+        }
+
+        if (cell.Pill && cell.Text.Length > 0 && cell.Text != "–")
+        {
+            int py = cell.Sub != null ? cy - 9 : cy;
+            Theme.Pill(g, cell.Text, Theme.SmallBold, color, r.X, py);
+            if (cell.Sub != null)
+                TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X + 4, py + 13, r.Width, 18), Theme.Muted, L);
+            return;
+        }
+
+        var font = cell.Bold || strong ? Theme.BodyBold : Theme.Body;
+        int badgeW = 0;
+        if (cell.Badge != null) badgeW = TextRenderer.MeasureText(g, cell.Badge, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width + 30;
+        int textW = Math.Min(TextRenderer.MeasureText(g, cell.Text, font, Size.Empty, TextFormatFlags.NoPadding).Width + 2, Math.Max(20, r.Width - badgeW));
+        int lineY = cell.Sub != null ? cy - 9 : cy;
+        if (cell.Sub != null)
+        {
+            TextRenderer.DrawText(g, cell.Text, font, new Rectangle(r.X, cy - 19, textW, 20), color, L);
+            TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X, cy + 1, r.Width, 18), Theme.Muted, L);
+        }
+        else TextRenderer.DrawText(g, cell.Text, font, new Rectangle(r.X, r.Y, textW, r.Height), color, L);
+        if (cell.Badge != null)
+        {
+            int bx = r.X + textW + 8;
+            var size = TextRenderer.MeasureText(g, cell.Badge, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding);
+            var br = new Rectangle(bx, lineY - 10, size.Width + 22, 20);
+            Theme.FillRound(g, Theme.Alpha(cell.BadgeColor, 50), br, 10);
+            // petit maillon : deux anneaux entrelacés
+            using (var pen = new Pen(cell.BadgeColor, 1.4f))
+            {
+                g.DrawEllipse(pen, bx + 5, lineY - 3, 6, 6);
+                g.DrawEllipse(pen, bx + 9, lineY - 3, 6, 6);
+            }
+            TextRenderer.DrawText(g, cell.Badge, Theme.SmallBold, new Rectangle(bx + 18, br.Y, size.Width + 4, br.Height), cell.BadgeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+    }
+}
+
+// ================== Navigation, tuiles, boutons ==================
+
+/// <summary>Onglet en forme de pilule.</summary>
+public sealed class NavButton : Control
+{
+    bool _active, _hover;
+    public bool Active { get => _active; set { _active = value; Invalidate(); } }
+
+    public NavButton(string text)
+    {
+        Text = text; Font = Theme.Nav; Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        Size = new Size(TextRenderer.MeasureText(Text, Font).Width + 30, 60);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var pill = new RectangleF(2, 13, Width - 4, 34);
+        if (_active) Theme.FillRound(g, Theme.Red, pill, 17);
+        else if (_hover) Theme.FillRound(g, Theme.Surface, pill, 17);
+        var c = _active ? Color.White : _hover ? Theme.Text : Theme.Muted;
+        TextRenderer.DrawText(g, Text, Font, Rectangle.Round(pill), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}
+
+/// <summary>Sélecteur en pastilles (remplace une liste déroulante Windows).</summary>
+public sealed class ChipBar : FlowLayoutPanel
+{
+    public event Action<int> Changed;
+    public int Selected { get; private set; }
+    readonly List<Chip> _chips = new();
+
+    public ChipBar(params string[] options)
+    {
+        AutoSize = true; WrapContents = false; BackColor = Theme.Bg; Margin = new Padding(0);
+        for (int i = 0; i < options.Length; i++)
+        {
+            int idx = i;
+            var c = new Chip(options[i]) { Active = i == 0, Margin = new Padding(0, 4, 8, 0) };
+            c.Click += (_, _) => Select(idx);
+            _chips.Add(c);
+            Controls.Add(c);
+        }
+    }
+
+    public void Select(int index)
+    {
+        if (index == Selected) return;
+        Selected = index;
+        for (int i = 0; i < _chips.Count; i++) _chips[i].Active = i == index;
+        Changed?.Invoke(index);
+    }
+
+    sealed class Chip : Control
+    {
+        bool _active, _hover;
+        public bool Active { get => _active; set { _active = value; Invalidate(); } }
+        public Chip(string text)
+        {
+            Text = text; Font = Theme.SmallBold; Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            Size = new Size(TextRenderer.MeasureText(text, Font).Width + 28, 30);
+        }
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            if (_active) Theme.FillRound(g, Theme.Alpha(Theme.Red, 46), r, 15);
+            else Theme.FillRound(g, _hover ? Theme.SurfaceHi : Theme.Surface, r, 15);
+            if (_active) using (var p = Theme.Round(r, 15)) using (var pen = new Pen(Theme.Red, 1.2f)) g.DrawPath(pen, p);
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, _active ? Theme.Text : _hover ? Theme.Text : Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+}
+
+/// <summary>Tuile de statistique arrondie : libellé, grande valeur, sous-texte.</summary>
+public sealed class StatTile : Control
+{
+    public string Label { get; set; }
+    public string Value { get; set; } = "–";
+    public string Sub { get; set; } = "";
+    public Color ValueColor { get; set; } = Theme.Text;
+    public string IconAgent { get; set; }
+
+    public StatTile(string label, int width = 190)
+    {
+        Label = label;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Size = new Size(width, 104); Margin = new Padding(0, 0, 12, 12);
+    }
+
+    public void Set(string value, string sub = "", Color? color = null)
+    {
+        Value = value; Sub = sub; ValueColor = color ?? Theme.Text; Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        Theme.FillRound(g, Theme.Surface, new RectangleF(0, 0, Width - 1, Height - 1), 16);
+        Theme.FillRound(g, ValueColor == Theme.Text ? Theme.Red : ValueColor, new RectangleF(18, 19, 6, 6), 3);
+        TextRenderer.DrawText(g, Label, Theme.SmallBold, new Rectangle(30, 12, Width - 40, 20), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        int vx = 16;
+        var icon = AgentIcons.Get(IconAgent);
+        if (icon != null)
+        {
+            var ir = new Rectangle(18, 38, 34, 34);
+            using (var clip = Theme.Round(ir, 10)) { g.SetClip(clip); g.DrawImage(icon, ir); g.ResetClip(); }
+            vx = 58;
+        }
+        TextRenderer.DrawText(g, Value, Theme.Big, new Rectangle(vx, 34, Width - vx - 8, 42), ValueColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, Sub, Theme.Small, new Rectangle(18, 76, Width - 26, 18), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+    }
+}
+
+/// <summary>Bouton arrondi rouge.</summary>
+public sealed class VButton : Control
+{
+    bool _hover;
+    public VButton(string text)
+    {
+        Text = text; Font = Theme.SmallBold; Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        Size = new Size(TextRenderer.MeasureText(text, Font).Width + 36, 32);
+    }
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); }
+    protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var c = !Enabled ? Theme.Border : _hover ? Color.FromArgb(255, 100, 112) : Theme.Red;
+        Theme.FillRound(g, c, new RectangleF(0, 0, Width - 1, Height - 1), 16);
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+}

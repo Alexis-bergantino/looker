@@ -1,0 +1,20 @@
+# Compilation
+bin/
+obj/
+*.user
+.vs/
+.vscode/
+
+# Données locales (ne sont jamais dans le dossier du projet, mais par sécurité)
+*.log
+lockfile
+games.json
+players.json
+config.json
+matches/
+
+# Outils
+.claude/
+
+# Scripts personnels hors appli
+fix-fleche-raccourci.bat

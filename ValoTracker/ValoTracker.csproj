@@ -1,0 +1,29 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>Looker</AssemblyName><Product>Looker</Product>
+    <RootNamespace>ValoTracker</RootNamespace>
+    <Version>0.2.0</Version>
+    <!-- Tourne sur le runtime .NET 6 ou sur un plus récent (8, 9...) s'il est installé -->
+    <RollForward>Major</RollForward>
+    <!-- Réglages pour une empreinte mémoire/CPU minimale -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
+    <ApplicationIcon>Assets\looker.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\looker.png" LogicalName="ValoTracker.Assets.looker.png" />
+  </ItemGroup>
+
+</Project>

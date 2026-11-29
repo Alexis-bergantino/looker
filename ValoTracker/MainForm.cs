@@ -1,0 +1,552 @@
+﻿using System.Diagnostics;
+using System.Globalization;
+
+namespace ValoTracker;
+
+public sealed class MainForm : Form
+{
+    static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
+    static readonly bool TestMode = Environment.GetCommandLineArgs().Contains("--test");
+    /// <summary>Lancé au démarrage de Windows : reste caché dans la zone de notification jusqu'au lancement de Valorant.</summary>
+    public static readonly bool Background = Environment.GetCommandLineArgs().Contains("--background");
+    bool _startHidden = Background;
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (_startHidden) { _startHidden = false; if (!IsHandleCreated) CreateHandle(); value = false; }
+        base.SetVisibleCore(value);
+    }
+
+    readonly Tracker _t = new();
+    readonly System.Windows.Forms.Timer _timer = new();
+    readonly NotifyIcon _tray = new();
+    readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 30, ForeColor = Theme.Muted, BackColor = Theme.Bg, Font = Theme.Small, Padding = new Padding(26, 0, 0, 4), TextAlign = ContentAlignment.MiddleLeft };
+
+    readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(26, 8, 26, 4) };
+    readonly FlowLayoutPanel _nav = new();
+    readonly List<(NavButton btn, Control page)> _pages = new();
+
+    // Partie en cours
+    readonly Label _liveTitle = Heading("Pas de partie en cours");
+    readonly Label _liveHint = Hint("Lance une partie : la liste se remplit dès la sélection d'agent, puis le win rate et les meilleurs agents de chacun arrivent joueur par joueur.");
+    readonly CardList _live = new(("", 64), ("Joueur", 230), ("Rang actuel", 160), ("Pic", 140), ("Win rate", 130), ("Top 3 agents · victoires", 300)) { RowHeight = 60 };
+
+    // 10 dernières
+    readonly StatTile _tRank = new("Rang actuel", 230), _tWins = new("Victoires"), _tKd = new("K/D"), _tKda = new("K / D / A moyens", 220),
+        _tAcs = new("ACS moyen"), _tAdr = new("ADR moyen"), _tHs = new("Headshots"), _tAgent = new("Agent favori", 230);
+    readonly CardList _last10 = MatchList();
+
+    // Historique
+    readonly ChipBar _modes = new("Tous les modes", "Compétition", "Non classé", "Vélocité", "Combat à mort", "Premier");
+    readonly Label _histSummary = Hint("");
+    readonly CardList _matches = MatchList();
+
+    // Joueurs
+    readonly TextBox _search = new() { Width = 280, PlaceholderText = "Rechercher un joueur…", BackColor = Theme.Surface, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };
+    readonly CardList _people = new(("Joueur", 240), ("Parties", 80), ("Avec moi", 120), ("Contre moi", 120), ("Win rate", 110), ("K/D", 80), ("ACS", 80), ("HS %", 70));
+
+    bool _quitting;
+    readonly Label _serverLabel = new() { AutoSize = true, ForeColor = Theme.Text, Font = Theme.BodyBold };
+    public bool SplashEnabled => _t.Store.Config.ShowSplash;
+
+    public MainForm()
+    {
+        Text = "Looker";
+        Width = 1240; Height = 760;
+        MinimumSize = new Size(980, 560);
+        BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
+        Icon = Brand.AppIcon;
+        StartPosition = FormStartPosition.CenterScreen;
+        if (TestMode) { StartPosition = FormStartPosition.Manual; Location = new Point(-4000, -4000); }
+
+        Controls.Add(_content);
+        Controls.Add(BuildHeader());
+        Controls.Add(_status);
+
+        AddPage("Partie en cours", LivePage());
+        AddPage("10 dernières", Last10Page());
+        AddPage("Historique", HistoryPage());
+        AddPage("Joueurs", PeoplePage());
+        AddPage("Réglages", SettingsPage());
+        var pageArg = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--page="));
+        ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi < _pages.Count ? pi : 0);
+
+        _tray.Icon = Brand.AppIcon;
+        _tray.Text = "Looker";
+        _tray.Visible = !TestMode;
+        _tray.DoubleClick += (_, _) => RestoreFromTray();
+        _tray.ContextMenuStrip = new ContextMenuStrip();
+        _tray.ContextMenuStrip.Items.Add("Ouvrir", null, (_, _) => RestoreFromTray());
+        _tray.ContextMenuStrip.Items.Add("Quitter", null, (_, _) => { _quitting = true; Close(); });
+
+        _t.Status += s => Ui(() => _status.Text = s);
+        _t.LiveChanged += (p, title) => Ui(() => ShowLive(p, title));
+        _t.MatchesChanged += () => Ui(RefreshAll);
+        AgentIcons.Updated += () => Ui(RepaintIcons);
+        _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
+
+        _t.Store.Load();
+        _t.Demo = Environment.GetCommandLineArgs().Contains("--demo");
+        var di = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--demo-index="));
+        if (di != null) int.TryParse(di[13..], out _t.DemoIndex);
+        RefreshAll();
+
+        _timer.Interval = 1000; // premier tour rapide, ensuite l'intervalle est fixé par le Tracker
+        _timer.Tick += async (_, _) =>
+        {
+            _timer.Stop();
+            await _t.TickAsync();
+            _timer.Interval = _t.IntervalMs;
+            _timer.Start();
+        };
+        _timer.Start();
+    }
+
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitleBar(this); }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // Une fois l'interface affichée, on rend au système la mémoire du démarrage.
+        BeginInvoke(new Action(Theme.TrimMemory));
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_quitting && _t.Store.Config.MinimizeToTray && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            _tray.ShowBalloonTip(2000, "Looker", "Toujours actif ici. Clic droit > Quitter pour fermer.", ToolTipIcon.None);
+            Theme.TrimMemory();
+            return;
+        }
+        _tray.Visible = false;
+        base.OnFormClosing(e);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState == FormWindowState.Minimized) Theme.TrimMemory();
+    }
+
+    public void ShowFromOtherInstance() => Ui(RestoreFromTray);
+
+    void RestoreFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+
+    void Ui(Action a)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        if (InvokeRequired) BeginInvoke(a); else a();
+    }
+
+    void RepaintIcons()
+    {
+        _live.Repaint(); _last10.Repaint(); _matches.Repaint(); _tAgent.Invalidate();
+        foreach (Form f in OwnedForms) f.Invalidate(true);
+    }
+
+    // ---------- Structure ----------
+
+    Control BuildHeader()
+    {
+        var header = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = Theme.Bg, Padding = new Padding(22, 6, 22, 0) };
+        var logo = new Panel { Width = 170, Dock = DockStyle.Left, BackColor = Theme.Bg };
+        logo.Paint += (_, e) =>
+        {
+            e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            if (Brand.Logo != null) e.Graphics.DrawImage(Brand.Logo, 2, 14, 36, 36);
+            TextRenderer.DrawText(e.Graphics, "LOOKER", Theme.Title, new Rectangle(46, 12, 130, 40), Theme.Text, TextFormatFlags.VerticalCenter);
+        };
+        _nav.Dock = DockStyle.Fill; _nav.BackColor = Theme.Bg; _nav.WrapContents = false; _nav.Padding = new Padding(8, 0, 0, 0);
+        header.Controls.Add(_nav);
+        header.Controls.Add(logo);
+        return header;
+    }
+
+    void AddPage(string title, Control page)
+    {
+        var btn = new NavButton(title) { Margin = new Padding(0, 0, 4, 0) };
+        int index = _pages.Count;
+        btn.Click += (_, _) => ShowPage(index);
+        _nav.Controls.Add(btn);
+        page.Dock = DockStyle.Fill; page.Visible = false;
+        _content.Controls.Add(page);
+        _pages.Add((btn, page));
+    }
+
+    void ShowPage(int index)
+    {
+        for (int i = 0; i < _pages.Count; i++)
+        {
+            _pages[i].btn.Active = i == index;
+            _pages[i].page.Visible = i == index;
+        }
+    }
+
+    static Label Heading(string text) => new()
+    {
+        Text = text, Font = Theme.Title, ForeColor = Theme.Text, Dock = DockStyle.Top, Height = 44, TextAlign = ContentAlignment.BottomLeft
+    };
+
+    static Label Hint(string text) => new()
+    {
+        Text = text, Font = Theme.Body, ForeColor = Theme.Muted, Dock = DockStyle.Top, Height = 36, TextAlign = ContentAlignment.MiddleLeft
+    };
+
+    static ComboBox DarkCombo(int width) => new()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList, Width = width, FlatStyle = FlatStyle.Flat,
+        BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body, Margin = new Padding(0, 4, 0, 0)
+    };
+
+    static CardList MatchList() => new(("", 64), ("Carte", 210), ("Résultat", 150), ("K / D / A", 140), ("ACS", 90), ("ADR", 90), ("HS %", 70))
+    { Empty = "Aucune partie pour l'instant. Lance Valorant : tes 20 dernières parties seront importées automatiquement." };
+
+    static Panel Spacer(int h) => new() { Dock = DockStyle.Top, Height = h, BackColor = Theme.Bg };
+
+    /// <summary>Empile des contrôles de haut en bas (le dernier remplit l'espace restant).</summary>
+    static Panel Stack(params Control[] items)
+    {
+        var p = new Panel { BackColor = Theme.Bg };
+        for (int i = items.Length - 1; i >= 0; i--) p.Controls.Add(items[i]);
+        return p;
+    }
+
+    Control LivePage() => Stack(_liveTitle, _liveHint, Spacer(4), _live);
+
+    Control Last10Page()
+    {
+        var tiles = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
+        tiles.Controls.AddRange(new Control[] { _tRank, _tWins, _tKd, _tKda, _tAcs, _tAdr, _tHs, _tAgent });
+        _last10.RowActivated += r => { if (r.Tag is MatchRecord m) ShowScoreboard(m); };
+        return Stack(Heading("Mes 10 dernières parties"), Hint("Tous modes confondus. Clique sur une partie pour voir le tableau des scores."), tiles, Spacer(6), _last10);
+    }
+
+    Control HistoryPage()
+    {
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Bg, WrapContents = false };
+        _modes.Changed += _ => RefreshHistory();
+        var sync = new VButton("Actualiser") { Margin = new Padding(8, 3, 0, 0) };
+        sync.Click += async (_, _) =>
+        {
+            if (!_t.Api.Connected) { _status.Text = "Lance Valorant pour récupérer l'historique."; return; }
+            sync.Enabled = false; await _t.SyncHistoryAsync(20); sync.Enabled = true;
+        };
+        bar.Controls.Add(_modes);
+        bar.Controls.Add(sync);
+        _matches.RowActivated += r => { if (r.Tag is MatchRecord m) ShowScoreboard(m); };
+        return Stack(Heading("Historique"), Spacer(6), bar, _histSummary, _matches);
+    }
+
+    Control PeoplePage()
+    {
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Bg, WrapContents = false };
+        _search.TextChanged += (_, _) => RefreshPeople();
+        bar.Controls.Add(_search);
+        bar.Controls.Add(new Label { Text = "Les joueurs croisés au moins 2 fois dans ton historique.", AutoSize = true, ForeColor = Theme.Muted, Padding = new Padding(14, 6, 0, 0) });
+        _people.Empty = "Personne croisé deux fois pour l'instant.";
+        return Stack(Heading("Joueurs rencontrés"), Spacer(6), bar, _people);
+    }
+
+    Control SettingsPage()
+    {
+        var cfg = _t.Store.Config;
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg, Padding = new Padding(0, 10, 0, 0) };
+
+        _serverLabel.Margin = new Padding(0, 4, 0, 0);
+        flow.Controls.Add(_serverLabel);
+
+        var ranks = new CheckBox { Text = "Afficher le rang, le win rate et les agents des autres joueurs en partie (jamais pour les joueurs masqués)", AutoSize = true, Checked = cfg.ShowLiveRanks, Margin = new Padding(0, 18, 0, 0) };
+        ranks.CheckedChanged += (_, _) => { cfg.ShowLiveRanks = ranks.Checked; _t.Store.SaveConfig(); };
+        flow.Controls.Add(ranks);
+
+        var tray = new CheckBox { Text = "Fermer la fenêtre = réduire dans la zone de notification", AutoSize = true, Checked = cfg.MinimizeToTray, Margin = new Padding(0, 10, 0, 0) };
+        tray.CheckedChanged += (_, _) => { cfg.MinimizeToTray = tray.Checked; _t.Store.SaveConfig(); };
+        flow.Controls.Add(tray);
+
+        var auto = new CheckBox { Text = "Ouvrir Looker automatiquement quand Valorant se lance", AutoSize = true, Checked = cfg.OpenWithValorant, Margin = new Padding(0, 10, 0, 0) };
+        auto.CheckedChanged += (_, _) => { cfg.OpenWithValorant = auto.Checked; _t.Store.SaveConfig(); AutoStart.Set(auto.Checked); };
+        flow.Controls.Add(auto);
+        flow.Controls.Add(new Label { Text = "Looker démarre caché avec Windows et ne s'affiche qu'au lancement de Valorant. En attendant, il ne fait qu'un petit test toutes les 15 s.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(18, 2, 0, 0) });
+
+        var splash = new CheckBox { Text = "Jouer l'animation d'ouverture", AutoSize = true, Checked = cfg.ShowSplash, Margin = new Padding(0, 10, 0, 0) };
+        splash.CheckedChanged += (_, _) => { cfg.ShowSplash = splash.Checked; _t.Store.SaveConfig(); };
+        flow.Controls.Add(splash);
+
+        var open = new VButton("Ouvrir le dossier des données") { Margin = new Padding(0, 22, 0, 0) };
+        open.Click += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", Store.Dir) { UseShellExecute = true });
+        flow.Controls.Add(open);
+
+        flow.Controls.Add(new Label
+        {
+            AutoSize = true, MaximumSize = new Size(760, 0), ForeColor = Theme.Muted, Margin = new Padding(0, 24, 0, 0),
+            Text = "Looker lit les données que le client Riot déjà connecté sur ce PC met à disposition en local. " +
+                   "Il ne demande aucun identifiant, ne lit pas la mémoire du jeu et n'envoie tes données nulle part : " +
+                   "tout reste dans le dossier des données. Outil non officiel, non approuvé par Riot Games."
+        });
+        return Stack(Heading("Réglages"), flow);
+    }
+
+    // ---------- Partie en cours ----------
+
+    void ShowLive(List<LivePlayer> players, string title)
+    {
+        _liveTitle.Text = title;
+        _liveHint.Text = "Win rate et meilleurs agents calculés sur les 10 dernières parties classiques de chacun.";
+        var myTeam = players.FirstOrDefault(p => p.IsMe)?.TeamId;
+        var showOthers = _t.Store.Config.ShowLiveRanks;
+        var rows = new List<CardRow>();
+        foreach (var group in players.GroupBy(p => p.TeamId == myTeam).OrderByDescending(g => g.Key))
+        {
+            bool ally = group.Key;
+            if (players.Any(p => p.TeamId != myTeam))
+                rows.Add(CardRow.Heading(ally ? "TON ÉQUIPE" : "ADVERSAIRES", ally ? Theme.Ally : Theme.Enemy));
+            foreach (var p in group.OrderByDescending(p => p.RankNow))
+            {
+                bool hidden = !p.IsMe && (p.Incognito || !showOthers);
+                var subParts = new List<string>();
+                if (!p.HideLevel && p.Level > 0) subParts.Add($"Niv. {p.Level}");
+                if (!p.IsMe && !p.Incognito) { var enc = _t.EncounterSummary(p.Puuid); if (enc.Length > 0) subParts.Add("déjà croisé " + enc); }
+
+                Cell wr = hidden ? "–" : p.Games < 0 ? new Cell { Text = "chargement…", Color = Theme.Muted } :
+                    p.Games == 0 ? "–" : new Cell { Text = $"{100 * p.Wins / p.Games} %", Sub = $"{p.Wins} V sur {p.Games}", Pill = true, Color = WrColor(100.0 * p.Wins / p.Games) };
+                Cell top3 = hidden ? "–" : p.Games < 0 ? new Cell { Text = "…", Color = Theme.Muted } : p.TopAgents.Count == 0 ? "–" :
+                    new Cell { Icons = p.TopAgents.Select(a => (a.agent, _t.Store.Agent(a.agent), $"{a.wins}V")).ToList(), IconSize = 30, Color = Theme.Text };
+
+                rows.Add(new CardRow(
+                    new Cell { Icons = new() { (p.AgentId, _t.Store.Agent(p.AgentId), "") }, IconSize = 40 },
+                    new Cell { Text = (p.Name ?? "?") + (p.IsMe ? "  (toi)" : ""), Sub = subParts.Count > 0 ? string.Join("  ·  ", subParts) : null, Bold = true, Badge = p.PartyGroup > 0 ? PartyLabel(p.PartySize) : null, BadgeColor = PartyColor(p.PartyGroup) },
+                    RankCell(p.RankNow, p.Rr),
+                    RankCell(p.RankPeak, -1),
+                    wr,
+                    top3)
+                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.IsMe });
+            }
+        }
+        _live.SetRows(rows);
+    }
+
+    static readonly Color[] PartyColors =
+    {
+        Color.FromArgb(255, 184, 77), Color.FromArgb(170, 130, 255), Color.FromArgb(90, 170, 255),
+        Color.FromArgb(255, 120, 190), Color.FromArgb(160, 220, 90)
+    };
+    static Color PartyColor(int g) => g <= 0 ? Theme.Muted : PartyColors[(g - 1) % PartyColors.Length];
+    static string PartyLabel(int size) => size switch { 2 => "DUO", 3 => "TRIO", 4 => "GROUPE DE 4", _ => $"GROUPE DE {size}" };
+
+    static Cell RankCell(int tier, int rr) => tier < 0 ? "–" : new Cell
+    {
+        Text = Labels.Tier(tier), Pill = true, Color = Theme.TierColor(tier),
+        Sub = rr >= 0 && tier > 2 ? $"{rr} RR" : null
+    };
+
+    static string RegionName(string r) => r switch
+    {
+        "eu" => "Europe", "na" => "Amérique du Nord", "ap" => "Asie-Pacifique", "kr" => "Corée",
+        "latam" => "Amérique latine", "br" => "Brésil", _ => r.ToUpperInvariant()
+    };
+
+    static Color WrColor(double wr) => wr >= 55 ? Theme.Win : wr <= 45 ? Theme.Loss : Theme.Text;
+
+    // ---------- Mes parties ----------
+
+    void RefreshAll()
+    {
+        var region = _t.Api.Connected ? _t.Api.Region : _t.Store.Config.MyPuuid != null ? _t.Store.Config.Region : null;
+        _serverLabel.Text = region == null
+            ? "Serveur : détecté automatiquement au lancement de Valorant"
+            : $"Serveur : {RegionName(region)}  (détecté automatiquement)";
+        RefreshLast10();
+        RefreshHistory();
+        RefreshPeople();
+    }
+
+    List<MatchRecord> MyMatches(string queue = null)
+    {
+        var me = _t.Me;
+        return _t.Store.Matches.Values
+            .Where(m => me != null && m.Find(me) != null && (queue == null || m.Queue == queue))
+            .OrderByDescending(m => m.StartMs).ToList();
+    }
+
+    List<CardRow> MatchRows(List<MatchRecord> list)
+    {
+        var me = _t.Me;
+        var rows = new List<CardRow>();
+        foreach (var m in list)
+        {
+            var p = m.Find(me);
+            bool draw = m.WinningTeam == null, won = p.TeamId == m.WinningTeam;
+            m.RoundsWon.TryGetValue(p.TeamId ?? "", out var mine);
+            var theirs = m.RoundsWon.Where(x => x.Key != p.TeamId).Select(x => x.Value).DefaultIfEmpty(0).Max();
+            var res = draw ? Theme.Muted : won ? Theme.Win : Theme.Loss;
+            double kd = p.Deaths > 0 ? (double)p.Kills / p.Deaths : p.Kills;
+            rows.Add(new CardRow(
+                new Cell { Icons = new() { (p.Agent, _t.Store.Agent(p.Agent), "") }, IconSize = 38 },
+                new Cell { Text = _t.Store.Map(m.MapId), Sub = $"{Labels.Queue(m.Queue)}  ·  {m.Start.ToString("ddd d MMM, HH:mm", Fr)}", Bold = true },
+                new Cell { Text = draw ? "NUL" : won ? "VICTOIRE" : "DÉFAITE", Sub = $"{mine} - {theirs}", Pill = true, Color = res },
+                new Cell { Text = $"{p.Kills} / {p.Deaths} / {p.Assists}", Sub = $"K/D {Kd(p.Kills, p.Deaths)}", Color = kd >= 1.1 ? Theme.Win : kd < 0.9 ? Theme.Loss : Theme.Text },
+                p.Acs.ToString("0"),
+                p.Adr.ToString("0"),
+                p.HsPct.ToString("0") + " %")
+            { Tag = m, Accent = res });
+        }
+        return rows;
+    }
+
+    static string Kd(int k, int d) => (d > 0 ? (double)k / d : k).ToString("0.00", Fr);
+
+    void RefreshLast10()
+    {
+        var me = _t.Me;
+        var list = MyMatches().Take(10).ToList();
+        _last10.SetRows(MatchRows(list));
+
+        if (_t.MyRank >= 0)
+            _tRank.Set(Labels.Tier(_t.MyRank), (_t.MyRr >= 0 && _t.MyRank > 2 ? $"{_t.MyRr} RR  ·  " : "") + "pic " + Labels.Tier(_t.MyPeak), Theme.TierColor(_t.MyRank));
+        else _tRank.Set("–", "s'affiche quand Valorant est lancé");
+
+        if (list.Count == 0)
+        {
+            foreach (var t in new[] { _tWins, _tKd, _tKda, _tAcs, _tAdr, _tHs, _tAgent }) t.Set("–");
+            return;
+        }
+
+        var ps = list.Select(m => (m, p: m.Find(me))).ToList();
+        int w = ps.Count(x => x.m.WinningTeam != null && x.p.TeamId == x.m.WinningTeam);
+        int decided = ps.Count(x => x.m.WinningTeam != null);
+        int k = ps.Sum(x => x.p.Kills), d = ps.Sum(x => x.p.Deaths), a = ps.Sum(x => x.p.Assists);
+        int score = ps.Sum(x => x.p.Score), rounds = ps.Sum(x => x.p.Rounds), dmg = ps.Sum(x => x.p.Damage);
+        int head = ps.Sum(x => x.p.Head), shots = ps.Sum(x => x.p.Head + x.p.Body + x.p.Leg);
+        double wr = decided > 0 ? 100.0 * w / decided : 0;
+        var kd = d > 0 ? (double)k / d : k;
+
+        _tWins.Set($"{w} / {list.Count}", $"{wr:0} % de victoires", WrColor(wr));
+        _tKd.Set(Kd(k, d), $"{k} kills · {d} morts", kd >= 1.1 ? Theme.Win : kd < 0.9 ? Theme.Loss : Theme.Text);
+        _tKda.Set($"{(double)k / list.Count:0} / {(double)d / list.Count:0} / {(double)a / list.Count:0}", "par partie");
+        _tAcs.Set(rounds > 0 ? ((double)score / rounds).ToString("0") : "–", "score de combat / round");
+        _tAdr.Set(rounds > 0 ? ((double)dmg / rounds).ToString("0") : "–", "dégâts / round");
+        _tHs.Set(shots > 0 ? $"{100.0 * head / shots:0} %" : "–", $"{head} tirs à la tête");
+        var fav = ps.GroupBy(x => x.p.Agent).OrderByDescending(g => g.Count()).First();
+        int favW = fav.Count(x => x.p.TeamId == x.m.WinningTeam);
+        _tAgent.IconAgent = fav.Key;
+        _tAgent.Set(_t.Store.Agent(fav.Key), $"{fav.Count()} parties · {favW} victoires");
+    }
+
+    string QueueFilterId() => _modes.Selected switch
+    {
+        1 => "competitive", 2 => "unrated", 3 => "swiftplay", 4 => "deathmatch", 5 => "premier", _ => null
+    };
+
+    void RefreshHistory()
+    {
+        var me = _t.Me;
+        var list = MyMatches(QueueFilterId());
+        _matches.SetRows(MatchRows(list));
+        if (list.Count == 0) { _histSummary.Text = ""; return; }
+        int w = 0, l = 0, k = 0, d = 0, score = 0, rounds = 0;
+        foreach (var m in list)
+        {
+            var p = m.Find(me);
+            if (m.WinningTeam != null) { if (p.TeamId == m.WinningTeam) w++; else l++; }
+            k += p.Kills; d += p.Deaths; score += p.Score; rounds += p.Rounds;
+        }
+        _histSummary.Text = $"{list.Count} parties  ·  {w} victoires, {l} défaites ({(w + l > 0 ? 100.0 * w / (w + l) : 0):0} %)  ·  K/D {Kd(k, d)}  ·  ACS {(rounds > 0 ? (double)score / rounds : 0):0}";
+    }
+
+    // ---------- Joueurs ----------
+
+    sealed class PersonAgg
+    {
+        public string Name; public int Games, WithW, WithL, VsW, VsL, K, D, Score, Rounds, Head, Shots, Wins, Decided; public long Last;
+    }
+
+    void RefreshPeople()
+    {
+        var me = _t.Me;
+        if (me == null) { _people.SetRows(new()); return; }
+        var agg = new Dictionary<string, PersonAgg>();
+        foreach (var m in _t.Store.Matches.Values)
+        {
+            var mine = m.Find(me);
+            if (mine == null) continue;
+            bool won = mine.TeamId == m.WinningTeam, draw = m.WinningTeam == null;
+            foreach (var o in m.Players)
+            {
+                if (o.Puuid == me) continue;
+                if (!agg.TryGetValue(o.Puuid, out var g)) agg[o.Puuid] = g = new PersonAgg();
+                bool party = mine.PartyId != null && o.PartyId == mine.PartyId;
+                g.Name = _t.Store.Display(o.Puuid, o.Name, me, party);
+                g.Games++;
+                if (!draw)
+                {
+                    g.Decided++;
+                    if (o.TeamId == m.WinningTeam) g.Wins++;
+                    if (o.TeamId == mine.TeamId) { if (won) g.WithW++; else g.WithL++; }
+                    else { if (won) g.VsW++; else g.VsL++; }
+                }
+                g.K += o.Kills; g.D += o.Deaths; g.Score += o.Score; g.Rounds += o.Rounds;
+                g.Head += o.Head; g.Shots += o.Head + o.Body + o.Leg;
+                g.Last = Math.Max(g.Last, m.StartMs);
+            }
+        }
+        var s = _search.Text.Trim();
+        var rows = agg.Values
+            .Where(g => s.Length > 0 ? g.Name.Contains(s, StringComparison.OrdinalIgnoreCase) : g.Games >= 2)
+            .OrderByDescending(g => g.Games).ThenByDescending(g => g.Last).Take(300)
+            .Select(g =>
+            {
+                double wr = g.Decided > 0 ? 100.0 * g.Wins / g.Decided : 0;
+                return new CardRow(
+                    new Cell { Text = g.Name, Sub = "vu le " + DateTimeOffset.FromUnixTimeMilliseconds(g.Last).LocalDateTime.ToString("d MMM yyyy", Fr), Bold = true },
+                    g.Games.ToString(),
+                    g.WithW + g.WithL > 0 ? new Cell { Text = $"{g.WithW} V - {g.WithL} D", Color = g.WithW >= g.WithL ? Theme.Win : Theme.Loss } : "–",
+                    g.VsW + g.VsL > 0 ? new Cell { Text = $"{g.VsW} V - {g.VsL} D", Color = g.VsW >= g.VsL ? Theme.Win : Theme.Loss } : "–",
+                    g.Decided > 0 ? new Cell { Text = $"{wr:0} %", Pill = true, Color = WrColor(wr) } : "–",
+                    Kd(g.K, g.D),
+                    (g.Rounds > 0 ? (double)g.Score / g.Rounds : 0).ToString("0"),
+                    (g.Shots > 0 ? 100.0 * g.Head / g.Shots : 0).ToString("0"));
+            }).ToList();
+        _people.SetRows(rows);
+    }
+
+    // ---------- Tableau des scores ----------
+
+    void ShowScoreboard(MatchRecord m)
+    {
+        var me = _t.Me;
+        var mine = m.Find(me);
+        var f = new Form
+        {
+            Text = $"{_t.Store.Map(m.MapId)} · {Labels.Queue(m.Queue)} · {m.Start.ToString("dd/MM/yyyy HH:mm", Fr)}",
+            Width = 1080, Height = 760, BackColor = Theme.Bg, ForeColor = Theme.Text, Font = Theme.Body,
+            StartPosition = FormStartPosition.CenterParent, Icon = Icon, Padding = new Padding(20, 12, 20, 12)
+        };
+        f.HandleCreated += (_, _) => Theme.DarkTitleBar(f);
+        var lv = new CardList(("", 60), ("Joueur", 240), ("Rang", 140), ("K / D / A", 130), ("ACS", 80), ("ADR", 80), ("HS %", 70), ("Déjà croisé", 200));
+        var rows = new List<CardRow>();
+        foreach (var team in m.Players.GroupBy(p => p.TeamId == mine?.TeamId).OrderByDescending(g => g.Key))
+        {
+            bool ally = team.Key;
+            rows.Add(CardRow.Heading(ally ? "TON ÉQUIPE" : "ADVERSAIRES", ally ? Theme.Ally : Theme.Enemy));
+            foreach (var p in team.OrderByDescending(p => p.Score))
+            {
+                bool party = mine?.PartyId != null && p.PartyId == mine.PartyId;
+                rows.Add(new CardRow(
+                    new Cell { Icons = new() { (p.Agent, _t.Store.Agent(p.Agent), "") }, IconSize = 36 },
+                    new Cell { Text = _t.Store.Display(p.Puuid, p.Name, me, party) + (p.Puuid == me ? "  (toi)" : ""), Bold = true, Sub = party && p.Puuid != me ? "dans ton groupe" : null },
+                    m.IsRanked ? RankCell(p.Tier, -1) : "–",
+                    new Cell { Text = $"{p.Kills} / {p.Deaths} / {p.Assists}", Sub = $"K/D {Kd(p.Kills, p.Deaths)}" },
+                    p.Acs.ToString("0"), p.Adr.ToString("0"), p.HsPct.ToString("0") + " %",
+                    new Cell { Text = p.Puuid == me ? "" : _t.EncounterSummary(p.Puuid), Color = Theme.Muted })
+                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me });
+            }
+        }
+        lv.SetRows(rows);
+        f.Controls.Add(lv);
+        f.ShowDialog(this);
+        f.Dispose();
+    }
+}

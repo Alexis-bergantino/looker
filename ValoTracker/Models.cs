@@ -1,0 +1,116 @@
+﻿namespace ValoTracker;
+
+/// <summary>Résultat d'un joueur dans une partie terminée (version compacte stockée sur disque).</summary>
+public sealed class PlayerResult
+{
+    public string Puuid { get; set; }
+    public string Name { get; set; }        // "Pseudo#TAG" tel que renvoyé par l'historique
+    public string TeamId { get; set; }
+    public string PartyId { get; set; }
+    public string Agent { get; set; }       // uuid de l'agent
+    public int Kills { get; set; }
+    public int Deaths { get; set; }
+    public int Assists { get; set; }
+    public int Score { get; set; }
+    public int Rounds { get; set; }
+    public int Head { get; set; }
+    public int Body { get; set; }
+    public int Leg { get; set; }
+    public int Damage { get; set; }
+    public int Tier { get; set; }
+
+    public double Acs => Rounds > 0 ? (double)Score / Rounds : 0;
+    public double Adr => Rounds > 0 ? (double)Damage / Rounds : 0;
+    public double HsPct => (Head + Body + Leg) > 0 ? 100.0 * Head / (Head + Body + Leg) : 0;
+}
+
+public sealed class MatchRecord
+{
+    public string MatchId { get; set; }
+    public long StartMs { get; set; }
+    public long LengthMs { get; set; }
+    public string MapId { get; set; }
+    public string Queue { get; set; }
+    public bool IsRanked { get; set; }
+    public string WinningTeam { get; set; }
+    public Dictionary<string, int> RoundsWon { get; set; } = new();
+    public List<PlayerResult> Players { get; set; } = new();
+
+    public DateTime Start => DateTimeOffset.FromUnixTimeMilliseconds(StartMs).LocalDateTime;
+    public PlayerResult Find(string puuid) => Players.FirstOrDefault(p => p.Puuid == puuid);
+}
+
+/// <summary>Ce qu'on sait du pseudo d'un joueur. Incognito = il a masqué son nom en partie.</summary>
+public sealed class KnownPlayer
+{
+    public string Name { get; set; }
+    public bool Incognito { get; set; }
+}
+
+/// <summary>Un joueur affiché dans l'onglet "Partie en cours".</summary>
+public sealed class LivePlayer
+{
+    public string Puuid;
+    public string TeamId;
+    public string AgentId;
+    public string Name;
+    public bool Incognito;
+    public int Level;
+    public bool HideLevel;
+    public int RankNow = -1;
+    public int RankPeak = -1;
+    public int Rr = -1;
+    public bool IsMe;
+    // Rempli en arrière-plan à partir de l'historique récent du joueur
+    public List<(string agent, int wins, int games)> TopAgents = new();
+    public int Games = -1;      // -1 = pas encore chargé
+    public int Wins;
+    public int PartyGroup;      // 0 = seul, sinon numéro du groupe (duo, trio…)
+    public int PartySize;
+}
+
+/// <summary>Une partie d'un joueur quelconque, réduite à ce qu'il faut pour son win rate et ses agents.</summary>
+public sealed class AgentGame
+{
+    public string MatchId { get; set; }
+    public string Agent { get; set; }
+    public bool Won { get; set; }
+    public string PartyId { get; set; }
+    public long StartMs { get; set; }
+}
+
+public sealed class PlayerGames
+{
+    public DateTime UpdatedUtc { get; set; }
+    public List<AgentGame> Games { get; set; } = new();
+}
+
+public static class Labels
+{
+    static readonly string[] Tiers =
+    {
+        "Non classé", "", "", "Fer 1", "Fer 2", "Fer 3", "Bronze 1", "Bronze 2", "Bronze 3",
+        "Argent 1", "Argent 2", "Argent 3", "Or 1", "Or 2", "Or 3", "Platine 1", "Platine 2", "Platine 3",
+        "Diamant 1", "Diamant 2", "Diamant 3", "Ascendant 1", "Ascendant 2", "Ascendant 3",
+        "Immortel 1", "Immortel 2", "Immortel 3", "Radiant"
+    };
+
+    public static string Tier(int t) => t < 0 ? "?" : t < Tiers.Length ? (Tiers[t] == "" ? "Non classé" : Tiers[t]) : "T" + t;
+
+    public static string Queue(string q) => q switch
+    {
+        "competitive" => "Compétition",
+        "unrated" => "Non classé",
+        "swiftplay" => "Vélocité",
+        "spikerush" => "Spike Rush",
+        "deathmatch" => "Combat à mort",
+        "hurm" => "Combat à mort par équipe",
+        "ggteam" => "Escalade",
+        "premier" => "Premier",
+        "newmap" => "Nouvelle carte",
+        "onefa" => "Réplication",
+        "snowball" => "Bataille de boules de neige",
+        null or "" => "Personnalisée",
+        _ => q
+    };
+}

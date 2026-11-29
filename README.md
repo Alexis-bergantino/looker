@@ -1,0 +1,49 @@
+# Looker (v0.2)
+
+Petite appli Windows native qui suit tes stats Valorant et celles des joueurs de tes parties, en consommant presque rien pendant que tu joues.
+
+## Lancer
+
+Double-clic sur le raccourci **Looker** du bureau. Pour recompiler :
+
+```powershell
+cd "C:\Users\alexi\Documents\projet valo\ValoTracker"
+dotnet build -c Release
+.\bin\Release\net6.0-windows\Looker.exe
+```
+
+Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icône > Quitter).
+
+## Onglets
+
+- **Partie en cours** : dès la sélection d'agent, chaque joueur avec son agent, son rang de l'acte en cours, son pic, son win rate et ses 3 agents qui gagnent le plus (sur ses 10 dernières parties classiques), plus ton bilan passé avec ou contre lui.
+- **10 dernières** : tuiles (rang, victoires, K/D, K/D/A, ACS, ADR, headshots, agent favori) + la liste des parties. Clic sur une partie = tableau des scores.
+- **Historique** : toutes les parties enregistrées, filtre par mode.
+- **Joueurs** : les joueurs croisés au moins 2 fois, ton bilan avec et contre eux, leur win rate.
+- **Réglages** : serveur détecté automatiquement, ouverture automatique avec Valorant, animation d'ouverture, affichage des stats des autres.
+
+## Sources de données
+
+| Source | Utilisée ? | Pourquoi |
+|---|---|---|
+| **API locale du client Riot** (jetons fournis par le client déjà connecté) | **Oui** | Aucun identifiant, aucune clé, toutes les données. Non documentée officiellement : peut casser à une mise à jour de Riot. |
+| API officielle Riot | Non | Réservée aux applis approuvées par Riot. |
+| tracker.gg | Non | Leur API demande une approbation et leurs conditions interdisent l'aspiration du site. Ce n'est de toute façon pas nécessaire : les mêmes données viennent de Riot. |
+| Henrik Dev | Pas encore | Demande une clé, limité en requêtes. |
+| valorant-api.com | Oui | Noms français et icônes des agents/cartes, téléchargés une fois puis gardés en cache. |
+
+Pas de lecture de la mémoire du jeu, rien n'est envoyé ailleurs : tout est dans `%APPDATA%\Looker`.
+
+**Joueurs masqués** : un joueur en mode incognito reste « Joueur masqué » et on ne demande jamais ses stats. L'historique Riot ne donne plus les pseudos des inconnus : seuls ceux de ton groupe (et ceux vus en partie avec leur pseudo visible) sont nommés.
+
+## Légèreté
+
+- Valorant fermé : un test de processus toutes les 15 s, zéro réseau.
+- Valorant ouvert : lecture de la présence locale toutes les 5 s ; les serveurs Riot ne sont contactés qu'aux changements d'état. Le win rate et les agents des 10 joueurs se chargent en arrière-plan à la sélection d'agent (une partie déjà téléchargée sert pour tous ses joueurs, et tout est mis en cache 6 h).
+- Environ 25 Mo de RAM privée ; la mémoire est rendue au système après le démarrage et quand l'appli passe en arrière-plan.
+
+## Stack
+
+C# / WinForms sur .NET 6 (se lance aussi sur .NET 8), interface entièrement dessinée à la main (pas de navigateur embarqué).
+
+Outil non officiel, non approuvé par Riot Games.
