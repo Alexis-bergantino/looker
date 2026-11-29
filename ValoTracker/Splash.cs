@@ -3,22 +3,26 @@
 namespace ValoTracker;
 
 /// <summary>
-/// Animation d'ouverture (~2,7 s, un clic la passe) : le logo apparaît, un balayage radar tourne autour,
-/// "LOOKER" se dévoile lettre par lettre, puis tout s'efface. Le minuteur s'arrête dès la fin.
+/// Animation d'ouverture (~3,2 s, un clic la passe) :
+///  1. l'œil du logo s'ouvre,
+///  2. l'iris (la boussole) se met à tourner de plus en plus vite,
+///  3. la caméra plonge dans la pupille (zoom + traînées de vitesse),
+///  4. dans le noir de la pupille, "LOOKER" apparaît, puis tout s'efface sur l'appli.
+/// L'œil est dessiné en vectoriel : il reste net même zoomé 60 fois. Le minuteur s'arrête dès la fin.
 /// </summary>
 public sealed class Splash : Form
 {
-    const double Duration = 2.7;
+    const double Duration = 3.2;
     readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
     readonly DateTime _start = DateTime.UtcNow;
-    readonly Image _logo = Brand.Logo;
-    static readonly Font Word = new(Theme.Title.FontFamily, 34f, FontStyle.Bold);
+    static readonly Font Word = new(Theme.Title.FontFamily, 36f, FontStyle.Bold);
+    static readonly Color Pupil = Color.FromArgb(10, 16, 23);
 
     public Splash()
     {
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(480, 320);
+        Size = new Size(560, 360);
         BackColor = Theme.Bg;
         ShowInTaskbar = false;
         TopMost = true;
@@ -28,7 +32,7 @@ public sealed class Splash : Form
         _timer.Tick += (_, _) =>
         {
             var t = T;
-            Opacity = t < 0.3 ? t / 0.3 : t > Duration - 0.45 ? Math.Max(0, (Duration - t) / 0.45) : 1;
+            Opacity = t < 0.25 ? t / 0.25 : t > Duration - 0.4 ? Math.Max(0, (Duration - t) / 0.4) : 1;
             Invalidate();
             if (t >= Duration) Finish();
         };
@@ -42,62 +46,132 @@ public sealed class Splash : Form
 
     protected override void OnShown(EventArgs e) { base.OnShown(e); Theme.RoundCorners(this); _timer.Start(); }
 
+    static double Clamp01(double x) => Math.Clamp(x, 0, 1);
+    static double EaseOut(double x) => 1 - Math.Pow(1 - Clamp01(x), 3);
+    static double EaseIn(double x) => Math.Pow(Clamp01(x), 3);
+    static double EaseInOut(double x) { x = Clamp01(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.Pow(-2 * x + 2, 3) / 2; }
+
     static Color Lerp(Color a, Color b, double k) => Color.FromArgb(
         (int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
-
-    static double EaseOut(double x) => 1 - Math.Pow(1 - Math.Clamp(x, 0, 1), 3);
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.Clear(Theme.Bg);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         var t = T;
-        float cx = Width / 2f, cy = 118;
+        float cx = Width / 2f, cy = Height / 2f;
 
-        // Halo et balayage radar
-        float ring = 74;
-        double sweep = EaseOut((t - 0.15) / 0.5);
-        using (var p = new Pen(Theme.Alpha(Theme.Red, 45), 2))
-            g.DrawEllipse(p, cx - ring, cy - ring, ring * 2, ring * 2);
-        if (sweep > 0)
+        // 1. ouverture de l'œil
+        double open = EaseOut(t / 0.45);
+        // 2. rotation de l'iris : démarre doucement puis s'emballe
+        double spin = 40 * t + 900 * EaseIn((t - 0.3) / 1.6);
+        // 3. plongée dans la pupille
+        double dive = EaseInOut((t - 1.35) / 1.15);
+        float scale = (float)Math.Pow(70, dive);
+
+        if (dive < 1)
         {
-            float angle = (float)(t * 320 % 360);
-            using var p = new Pen(Theme.Red, 3) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawArc(p, cx - ring, cy - ring, ring * 2, ring * 2, angle, (float)(90 * sweep));
-            using var p2 = new Pen(Theme.Alpha(Theme.Red, 90), 2) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawArc(p2, cx - ring - 10, cy - ring - 10, (ring + 10) * 2, (ring + 10) * 2, -angle * 0.7f, (float)(50 * sweep));
+            DrawEye(g, cx, cy, scale, (float)open, (float)spin);
+            if (dive > 0) DrawSpeedLines(g, cx, cy, dive, spin);
         }
+        else g.Clear(Pupil);
 
-        // Logo qui grossit avec un léger rebond
-        double s = EaseOut(t / 0.55);
-        float size = (float)(96 * (0.55 + 0.45 * s + 0.06 * Math.Sin(Math.Clamp((t - 0.4) / 0.4, 0, 1) * Math.PI)));
-        if (_logo != null) g.DrawImage(_logo, cx - size / 2, cy - size / 2, size, size);
-
-        // Mot "LOOKER" qui se dévoile de gauche à droite
-        const string word = "LOOKER";
-        var ws = TextRenderer.MeasureText(word, Word);
-        double reveal = EaseOut((t - 0.55) / 0.6);
-        var wr = new Rectangle((int)(cx - ws.Width / 2f), 210, ws.Width, ws.Height);
-        if (reveal > 0)
+        // 4. le mot apparaît dans le noir de la pupille
+        double word = Clamp01((t - 2.35) / 0.35);
+        if (word > 0)
         {
-            g.SetClip(new Rectangle(wr.X, wr.Y, (int)(wr.Width * reveal), wr.Height));
-            TextRenderer.DrawText(g, word, Word, wr, Theme.Text, TextFormatFlags.NoPadding);
-            g.ResetClip();
+            var ws = TextRenderer.MeasureText("LOOKER", Word);
+            var wr = new Rectangle((int)(cx - ws.Width / 2f), (int)(cy - ws.Height / 2f) - 8, ws.Width, ws.Height);
+            TextRenderer.DrawText(g, "LOOKER", Word, wr, Lerp(Pupil, Theme.Text, word), TextFormatFlags.NoPadding);
+            float lw = (float)(140 * EaseOut(word));
+            Theme.FillRound(g, Lerp(Pupil, Theme.Red, word), new RectangleF(cx - lw / 2, wr.Bottom + 6, lw, 4), 2);
         }
+    }
 
-        // Trait rouge + sous-titre
-        double line = EaseOut((t - 0.9) / 0.5);
-        if (line > 0)
+    /// <summary>Dessine l'œil du logo (version vectorielle) centré en (cx, cy).</summary>
+    static void DrawEye(Graphics g, float cx, float cy, float s, float open, float spinDeg)
+    {
+        float w = 330 * s, h = 190 * s * Math.Max(0.02f, open);
+        using var outer = Almond(cx, cy, w, h);
+        using var inner = Almond(cx, cy, w * 0.84f, h * 0.70f);
+
+        using (var red = new SolidBrush(Theme.Red)) g.FillPath(red, outer);
+        using (var dark = new SolidBrush(Theme.Bg)) g.FillPath(dark, inner);
+
+        // L'iris tourne, découpé par la forme de l'œil
+        var saved = g.Save();
+        g.SetClip(inner);
+        float R = 62 * s * (0.6f + 0.4f * open);
+        using (var red = new SolidBrush(Theme.Red)) g.FillEllipse(red, cx - R, cy - R, 2 * R, 2 * R);
+        using (var ring = new Pen(Theme.Bg, R * 0.10f)) g.DrawEllipse(ring, cx - R * 0.72f, cy - R * 0.72f, R * 1.44f, R * 1.44f);
+
+        g.TranslateTransform(cx, cy);
+        g.RotateTransform(spinDeg);
+        using (var star = Star(R))
         {
-            float lw = (float)(150 * line);
-            Theme.FillRound(g, Theme.Red, new RectangleF(cx - lw / 2, 266, lw, 4), 2);
+            using var red = new SolidBrush(Theme.Red);
+            using var edge = new Pen(Theme.Bg, Math.Max(1f, R * 0.05f)) { LineJoin = LineJoin.Miter };
+            g.FillPath(red, star);
+            g.DrawPath(edge, star);
         }
-        double sub = Math.Clamp((t - 1.2) / 0.4, 0, 1);
-        if (sub > 0)
-            TextRenderer.DrawText(g, "TES STATS VALORANT, EN DIRECT", Theme.SmallBold, new Rectangle(0, 278, Width, 22),
-                Lerp(Theme.Bg, Theme.Muted, sub), TextFormatFlags.HorizontalCenter);
+        // petits crans sur l'anneau, pour bien voir la rotation
+        using (var notch = new Pen(Theme.Bg, Math.Max(1f, R * 0.06f)))
+            for (int k = 0; k < 12; k++)
+            {
+                double a = k * Math.PI / 6;
+                g.DrawLine(notch, (float)(Math.Cos(a) * R * 0.8), (float)(Math.Sin(a) * R * 0.8), (float)(Math.Cos(a) * R * 0.95), (float)(Math.Sin(a) * R * 0.95));
+            }
+        g.ResetTransform();
+
+        float pr = R * 0.13f;
+        using (var p = new SolidBrush(Pupil)) g.FillEllipse(p, cx - pr, cy - pr, 2 * pr, 2 * pr);
+        g.Restore(saved);
+    }
+
+    /// <summary>Forme d'œil en amande (deux courbes de Bézier).</summary>
+    static GraphicsPath Almond(float cx, float cy, float w, float h)
+    {
+        var p = new GraphicsPath();
+        float l = cx - w / 2, r = cx + w / 2;
+        p.AddBezier(l, cy, cx - w * 0.22f, cy - h * 0.95f, cx + w * 0.22f, cy - h * 0.95f, r, cy);
+        p.AddBezier(r, cy, cx + w * 0.22f, cy + h * 0.95f, cx - w * 0.22f, cy + h * 0.95f, l, cy);
+        p.CloseFigure();
+        return p;
+    }
+
+    /// <summary>Étoile de boussole à 8 branches (4 longues, 4 courtes), centrée sur l'origine.</summary>
+    static GraphicsPath Star(float R)
+    {
+        var pts = new List<PointF>();
+        for (int k = 0; k < 8; k++)
+        {
+            double a = -Math.PI / 2 + k * Math.PI / 4;
+            float len = k % 2 == 0 ? R * 1.55f : R * 0.92f;
+            pts.Add(new PointF((float)(Math.Cos(a) * len), (float)(Math.Sin(a) * len)));
+            double b = a + Math.PI / 8;
+            pts.Add(new PointF((float)(Math.Cos(b) * R * 0.30f), (float)(Math.Sin(b) * R * 0.30f)));
+        }
+        var p = new GraphicsPath();
+        p.AddPolygon(pts.ToArray());
+        return p;
+    }
+
+    /// <summary>Traînées rouges qui partent du centre pendant la plongée.</summary>
+    static void DrawSpeedLines(Graphics g, float cx, float cy, double dive, double spin)
+    {
+        int alpha = (int)(160 * Math.Sin(Math.PI * Clamp01(dive)));
+        if (alpha <= 4) return;
+        using var pen = new Pen(Color.FromArgb(alpha, Theme.Red), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        float maxR = (float)Math.Sqrt(cx * cx + cy * cy);
+        for (int k = 0; k < 28; k++)
+        {
+            double a = k * Math.PI * 2 / 28 + spin * Math.PI / 1800;
+            float r0 = (float)(maxR * (0.25 + 0.6 * dive) * (0.8 + 0.4 * ((k * 37) % 10) / 10.0));
+            float r1 = r0 + (float)(maxR * 0.35 * dive);
+            g.DrawLine(pen, cx + (float)Math.Cos(a) * r0, cy + (float)Math.Sin(a) * r0, cx + (float)Math.Cos(a) * r1, cy + (float)Math.Sin(a) * r1);
+        }
     }
 
     protected override void Dispose(bool disposing)

@@ -1,4 +1,4 @@
-﻿# Looker (v2.0)
+﻿# Looker (v2.1)
 
 Petite appli Windows native qui suit tes stats Valorant et celles des joueurs de tes parties, en consommant presque rien pendant que tu joues.
 
