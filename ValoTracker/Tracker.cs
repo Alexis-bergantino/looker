@@ -265,7 +265,8 @@ public sealed class Tracker
                     if (p != null) p.Skins = cat.Read(items);
                 }
                 // Skin inconnu (nouveau bundle) : on recharge le catalogue tout de suite, une seule fois par partie.
-                if (!cat.UnknownSeen || pass == 1) break;
+                // (pas plus d'une fois toutes les 6 h, au cas où un identifiant ne serait jamais dans le catalogue)
+                if (!cat.UnknownSeen || pass == 1 || (DateTime.UtcNow - cat.Updated).TotalHours < 6) break;
                 cat = await Store.SkinsAsync(Api, force: true);
                 if (cat == null) break;
             }
