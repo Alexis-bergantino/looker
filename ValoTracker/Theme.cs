@@ -151,7 +151,44 @@ public sealed class CardList : Panel
     const int HeaderH = 28, SectionH = 38;
 
     public event Action<CardRow> RowActivated;
-    readonly ToolTip _tip = new() { InitialDelay = 250, ReshowDelay = 100, AutoPopDelay = 15000 };
+    readonly ToolTip _tip = DarkTip();
+
+    /// <summary>Infobulle aux couleurs de Looker (fond sombre, bord rouge, texte clair).</summary>
+    static ToolTip DarkTip()
+    {
+        var tip = new ToolTip { InitialDelay = 250, ReshowDelay = 100, AutoPopDelay = 15000, OwnerDraw = true, BackColor = Theme.Surface, ForeColor = Theme.Text };
+        const int pad = 12, lineH = 22;
+        tip.Popup += (_, e) =>
+        {
+            var lines = (tip.GetToolTip(e.AssociatedControl) ?? "").Split('\n');
+            int w = lines.Max(l => TextRenderer.MeasureText(l, Theme.BodyBold).Width) + pad * 2;
+            e.ToolTipSize = new Size(w, lines.Length * lineH + pad * 2 - 6);
+        };
+        tip.Draw += (_, e) =>
+        {
+            var g = e.Graphics;
+            using (var bg = new SolidBrush(Theme.Surface)) g.FillRectangle(bg, e.Bounds);
+            using (var border = new Pen(Theme.Red)) g.DrawRectangle(border, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            using (var accent = new SolidBrush(Theme.Red)) g.FillRectangle(accent, 0, 0, 3, e.Bounds.Height);
+            int y = pad - 3;
+            foreach (var line in e.ToolTipText.Split('\n'))
+            {
+                // "Arme : Nom du skin  (Édition)" -> arme en gris, skin en clair
+                int sep = line.IndexOf(" : ", StringComparison.Ordinal);
+                int x = pad;
+                if (sep > 0)
+                {
+                    var head = line[..(sep + 3)];
+                    TextRenderer.DrawText(g, head, Theme.Body, new Point(x, y), Theme.Muted, TextFormatFlags.NoPadding);
+                    x += TextRenderer.MeasureText(g, head, Theme.Body, Size.Empty, TextFormatFlags.NoPadding).Width;
+                    TextRenderer.DrawText(g, line[(sep + 3)..], Theme.BodyBold, new Point(x, y), Theme.Text, TextFormatFlags.NoPadding);
+                }
+                else TextRenderer.DrawText(g, line, Theme.BodyBold, new Point(x, y), Theme.Text, TextFormatFlags.NoPadding);
+                y += 22;
+            }
+        };
+        return tip;
+    }
     string _tipText;
     public string Empty { get; set; } = "";
 
