@@ -30,7 +30,7 @@ public sealed class MainForm : Form
     readonly Label _liveTitle = Heading("Pas de partie en cours");
     readonly Label _liveHint = Hint("Lance une partie : la liste se remplit dès la sélection d'agent, puis le win rate et les meilleurs agents de chacun arrivent joueur par joueur.");
     readonly CardList _finished = new(("#", 54), ("", 60), ("Joueur", 250), ("K / D / A", 140), ("ACS", 90), ("ADR", 80), ("HS %", 70), ("Rang", 150)) { Visible = false };
-    readonly CardList _live = new(("", 64), ("Joueur", 230), ("Rang actuel", 160), ("Pic", 140), ("Win rate", 130), ("Top 3 agents · victoires", 300)) { RowHeight = 60 };
+    readonly CardList _live = new(("", 60), ("Joueur", 220), ("Rang actuel", 140), ("Pic", 120), ("Win rate", 110), ("Top 3 agents", 200), ("Skins (survol = détail)", 300)) { RowHeight = 60 };
 
     // 10 dernières
     readonly StatTile _tRank = new("Rang actuel", 230), _tWins = new("Victoires"), _tKd = new("K/D"), _tKda = new("K / D / A moyens", 220),
@@ -99,6 +99,7 @@ public sealed class MainForm : Form
         _t.MatchesChanged += () => Ui(RefreshAll);
         _t.MatchFinished += m => Ui(() => ShowFinished(m));
         AgentIcons.Updated += () => Ui(RepaintIcons);
+        WebImages.Updated += () => Ui(() => _live.Repaint());
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
 
@@ -388,7 +389,8 @@ public sealed class MainForm : Form
                     RankCell(p.RankNow, p.Rr),
                     RankCell(p.RankPeak, -1),
                     wr,
-                    top3)
+                    top3,
+                    SkinsCell(p))
                 { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.IsMe, Tag = p });
                 if (p.Smurf && !hidden)
                 {
@@ -446,6 +448,15 @@ public sealed class MainForm : Form
     };
     static Color PartyColor(int g) => g <= 0 ? Theme.Muted : PartyColors[(g - 1) % PartyColors.Length];
     static string PartyLabel(int size) => size switch { 2 => "DUO", 3 => "TRIO", 4 => "GROUPE DE 4", _ => $"GROUPE DE {size}" };
+
+    /// <summary>Vignettes des skins les plus rares, détail complet au survol.</summary>
+    static Cell SkinsCell(LivePlayer p)
+    {
+        if (p.Skins == null) return new Cell { Text = "–", Color = Theme.Muted };
+        var special = p.Skins.Where(s => !s.IsDefault).OrderByDescending(s => s.TierRank).ToList();
+        var tip = string.Join("\n", p.Skins.Select(s => $"{s.Weapon} : {s.Name}" + (s.IsDefault ? "" : $"  ({s.TierName})")));
+        return new Cell { Skins = special, Tooltip = tip.Length > 0 ? tip : null };
+    }
 
     static Cell RankCell(int tier, int rr) => tier < 0 ? "–" : new Cell
     {

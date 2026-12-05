@@ -81,7 +81,8 @@ public sealed class LivePlayer
     public int PartySize;
     public double Kd = -1;      // K/D récent (-1 = inconnu)
     public double Acs = -1;
-    public bool Smurf;          // petit niveau de compte + très grosses stats récentes
+    public bool Smurf;
+    public List<SkinInfo> Skins;  // skins équipés (null = pas encore connus)          // petit niveau de compte + très grosses stats récentes
 }
 
 /// <summary>Une partie d'un joueur quelconque, réduite à ce qu'il faut pour son win rate et ses agents.</summary>

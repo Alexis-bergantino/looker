@@ -18,3 +18,5 @@ matches/
 
 # Scripts personnels hors appli
 fix-fleche-raccourci.bat
+
+*.old

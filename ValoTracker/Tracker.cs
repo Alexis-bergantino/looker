@@ -237,8 +237,33 @@ public sealed class Tracker
         await FillLiveAsync(players);
         var title = $"En partie · {Store.Map((string)m["MapID"])}";
         LiveChanged?.Invoke(players, title);
+        await LoadSkinsAsync(id, players);
+        LiveChanged?.Invoke(players, title);
         StartLiveStats(players, title);
         Status?.Invoke("Partie en cours.");
+    }
+
+    /// <summary>Skins équipés de chaque joueur : une seule requête par partie.</summary>
+    async Task LoadSkinsAsync(string matchId, List<LivePlayer> players)
+    {
+        try
+        {
+            var cat = await Store.SkinsAsync(Api);
+            if (cat == null) return;
+            var j = await Api.RemoteGetAsync($"{Api.Glz}/core-game/v1/matches/{matchId}/loadouts");
+            if (j == null) return;
+            using var doc = System.Text.Json.JsonDocument.Parse(j.ToJsonString());
+            if (!doc.RootElement.TryGetProperty("Loadouts", out var arr)) return;
+            foreach (var l in arr.EnumerateArray())
+            {
+                if (!l.TryGetProperty("Loadout", out var lo) || !lo.TryGetProperty("Items", out var items)) continue;
+                var subject = lo.TryGetProperty("Subject", out var s) ? s.GetString() : l.TryGetProperty("Subject", out var s2) ? s2.GetString() : null;
+                var p = players.FirstOrDefault(x => x.Puuid == subject);
+                if (p != null) p.Skins = cat.Read(items);
+            }
+        }
+        catch (Exception ex) { Store.Log("skins : " + ex.Message); }
+        finally { Theme.TrimMemory(); } // rend la mémoire du catalogue au système
     }
 
     LivePlayer ParseLive(JsonNode p, string team) => new()

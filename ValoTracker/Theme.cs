@@ -121,6 +121,8 @@ public sealed class Cell
     public int IconSize = 26;
     public string Badge;               // petite pastille après le texte (ex. groupe)
     public Color BadgeColor;
+    public List<SkinInfo> Skins;       // vignettes de skins
+    public string Tooltip;             // texte affiché au survol de la cellule
     public string Badge2;              // 2e pastille sans maillon (ex. smurf)
     public Color Badge2Color;
 
@@ -149,6 +151,8 @@ public sealed class CardList : Panel
     const int HeaderH = 28, SectionH = 38;
 
     public event Action<CardRow> RowActivated;
+    readonly ToolTip _tip = new() { InitialDelay = 250, ReshowDelay = 100, AutoPopDelay = 15000 };
+    string _tipText;
     public string Empty { get; set; } = "";
 
     public CardList(params (string label, int width)[] cols)
@@ -202,6 +206,14 @@ public sealed class CardList : Panel
     {
         base.OnMouseMove(e);
         var h = HitTest(e.Y);
+        string tip = null;
+        if (h >= 0)
+        {
+            var xs = ColumnX(ClientSize.Width);
+            for (int c = 0; c < _cols.Length && c < _rows[h].Cells.Length; c++)
+                if (e.X >= xs[c] && e.X < xs[c + 1]) { tip = _rows[h].Cells[c]?.Tooltip; break; }
+        }
+        if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip ?? ""); }
         if (h != _hover) { _hover = h; Invalidate(); Cursor = h >= 0 && RowActivated != null && _rows[h].Tag != null ? Cursors.Hand : Cursors.Default; }
     }
 
@@ -277,6 +289,25 @@ public sealed class CardList : Panel
     {
         var color = cell.Color ?? Theme.Text;
         int cy = r.Top + r.Height / 2;
+
+        if (cell.Skins != null)
+        {
+            int x = r.X;
+            foreach (var s in cell.Skins)
+            {
+                if (x + 64 > r.Right) break;
+                var box = new RectangleF(x, cy - 16, 64, 32);
+                Theme.FillRound(g, Theme.SurfaceHi, box, 8);
+                var img = WebImages.Get(s.Icon, 58, 24);
+                if (img != null) g.DrawImage(img, x + 3, cy - 14);
+                else TextRenderer.DrawText(g, s.Weapon, Theme.Small, Rectangle.Round(box), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Theme.FillRound(g, s.TierColor.IsEmpty ? Theme.Border : s.TierColor, new RectangleF(x + 10, cy + 13, 44, 3), 1.5f);
+                x += 70;
+            }
+            if (cell.Skins.Count == 0)
+                TextRenderer.DrawText(g, "skins de base", Theme.Small, r, Theme.Muted, L);
+            return;
+        }
 
         if (cell.Icons != null)
         {

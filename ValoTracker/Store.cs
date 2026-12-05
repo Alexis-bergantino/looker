@@ -55,6 +55,24 @@ public sealed class Store
         Rr = Read<List<RrPoint>>(RrFile) ?? new();
     }
 
+    // ---------- Catalogue des skins ----------
+    static readonly string SkinsFile = Path.Combine(Dir, "skins.json");
+    SkinCatalog _skins;
+    public async Task<SkinCatalog> SkinsAsync(RiotApi api)
+    {
+        _skins ??= Read<SkinCatalog>(SkinsFile);
+        if (_skins == null || _skins.Skins.Count == 0 || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
+        {
+            try
+            {
+                var fresh = await SkinCatalog.DownloadAsync(api);
+                if (fresh.Skins.Count > 0) { _skins = fresh; Write(SkinsFile, fresh); }
+            }
+            catch (Exception ex) { Log("catalogue skins : " + ex.Message); }
+        }
+        return _skins;
+    }
+
     // ---------- Courbe de RR ----------
     static readonly string RrFile = Path.Combine(Dir, "rr.json");
     public List<RrPoint> Rr { get; private set; } = new();
