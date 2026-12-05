@@ -30,7 +30,7 @@ public sealed class MainForm : Form
     readonly Label _liveTitle = Heading("Pas de partie en cours");
     readonly Label _liveHint = Hint("Lance une partie : la liste se remplit dès la sélection d'agent, puis le win rate et les meilleurs agents de chacun arrivent joueur par joueur.");
     readonly CardList _finished = new(("#", 54), ("", 60), ("Joueur", 250), ("K / D / A", 140), ("ACS", 90), ("ADR", 80), ("HS %", 70), ("Rang", 150)) { Visible = false };
-    readonly CardList _live = new(("", 60), ("Joueur", 220), ("Rang actuel", 140), ("Pic", 120), ("Win rate", 110), ("Top 3 agents", 200), ("Skins (survol = détail)", 300)) { RowHeight = 60 };
+    readonly CardList _live = new(("", 60), ("Joueur", 220), ("Rang actuel", 140), ("Pic", 120), ("Win rate", 110), ("Top 3 agents", 200), ("Skins", 300)) { RowHeight = 60 };
 
     // 10 dernières
     readonly StatTile _tRank = new("Rang actuel", 230), _tWins = new("Victoires"), _tKd = new("K/D"), _tKda = new("K / D / A moyens", 220),
