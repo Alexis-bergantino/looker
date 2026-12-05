@@ -58,10 +58,10 @@ public sealed class Store
     // ---------- Catalogue des skins ----------
     static readonly string SkinsFile = Path.Combine(Dir, "skins.json");
     SkinCatalog _skins;
-    public async Task<SkinCatalog> SkinsAsync(RiotApi api)
+    public async Task<SkinCatalog> SkinsAsync(RiotApi api, bool force = false)
     {
         _skins ??= Read<SkinCatalog>(SkinsFile);
-        if (_skins == null || _skins.Skins.Count == 0 || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
+        if (force || _skins == null || _skins.Skins.Count == 0 || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
         {
             try
             {

@@ -254,12 +254,20 @@ public sealed class Tracker
             if (j == null) return;
             using var doc = System.Text.Json.JsonDocument.Parse(j.ToJsonString());
             if (!doc.RootElement.TryGetProperty("Loadouts", out var arr)) return;
-            foreach (var l in arr.EnumerateArray())
+            for (int pass = 0; pass < 2; pass++)
             {
-                if (!l.TryGetProperty("Loadout", out var lo) || !lo.TryGetProperty("Items", out var items)) continue;
-                var subject = lo.TryGetProperty("Subject", out var s) ? s.GetString() : l.TryGetProperty("Subject", out var s2) ? s2.GetString() : null;
-                var p = players.FirstOrDefault(x => x.Puuid == subject);
-                if (p != null) p.Skins = cat.Read(items);
+                cat.UnknownSeen = false;
+                foreach (var l in arr.EnumerateArray())
+                {
+                    if (!l.TryGetProperty("Loadout", out var lo) || !lo.TryGetProperty("Items", out var items)) continue;
+                    var subject = lo.TryGetProperty("Subject", out var s) ? s.GetString() : l.TryGetProperty("Subject", out var s2) ? s2.GetString() : null;
+                    var p = players.FirstOrDefault(x => x.Puuid == subject);
+                    if (p != null) p.Skins = cat.Read(items);
+                }
+                // Skin inconnu (nouveau bundle) : on recharge le catalogue tout de suite, une seule fois par partie.
+                if (!cat.UnknownSeen || pass == 1) break;
+                cat = await Store.SkinsAsync(Api, force: true);
+                if (cat == null) break;
             }
         }
         catch (Exception ex) { Store.Log("skins : " + ex.Message); }

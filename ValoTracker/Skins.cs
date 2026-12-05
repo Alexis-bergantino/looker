@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -81,6 +81,9 @@ public sealed class SkinCatalog
     }
 
     /// <summary>Lit le loadout d'un joueur (core-game/…/loadouts) et renvoie ses skins sur les armes montrées.</summary>
+    /// <summary>Passe à true si un skin absent du catalogue a été rencontré (nouveau bundle).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool UnknownSeen;
+
     public List<SkinInfo> Read(JsonElement items)
     {
         var list = new List<SkinInfo>();
@@ -90,7 +93,8 @@ public sealed class SkinCatalog
             string skinId = null, chromaId = null;
             if (sockets.TryGetProperty(SkinSocket, out var sk) && sk.TryGetProperty("Item", out var ski)) skinId = Get(ski, "ID");
             if (sockets.TryGetProperty(ChromaSocket, out var cr) && cr.TryGetProperty("Item", out var cri)) chromaId = Get(cri, "ID");
-            if (skinId == null || !Skins.TryGetValue(skinId, out var entry)) continue;
+            if (skinId == null) continue;
+            if (!Skins.TryGetValue(skinId, out var entry)) { UnknownSeen = true; continue; }
             var info = new SkinInfo { Weapon = label, Name = entry.Name, Icon = (chromaId != null && Chromas.TryGetValue(chromaId, out var ci) ? ci : null) ?? entry.Icon };
             if (entry.Tier != null && Tiers.TryGetValue(entry.Tier, out var tier))
             {
