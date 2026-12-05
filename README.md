@@ -1,8 +1,20 @@
-﻿# Looker (v2.1)
+﻿# Looker (v2.2)
 
 Petite appli Windows native qui suit tes stats Valorant et celles des joueurs de tes parties, en consommant presque rien pendant que tu joues.
 
-## Lancer
+## Installer
+
+Télécharge **dist/LookerSetup.exe** (ou la dernière *Release* du dépôt) et lance-le. Pas besoin de droits administrateur :
+
+- installe Looker dans `%LOCALAPPDATA%\Programs\Looker`, avec un raccourci dans le menu Démarrer (recherche Windows) et, au choix, sur le bureau ;
+- l'inscrit dans **Paramètres > Applications > Applications installées** : *Modifier* lance la réparation / mise à jour, *Désinstaller* le retire ;
+- relancer l'installateur quand Looker est déjà installé propose **Réparer / mettre à jour** ou **Désinstaller** (avec l'option d'effacer aussi l'historique et les réglages).
+
+Looker a besoin du **.NET Desktop Runtime 6 ou plus récent** ; s'il manque, Windows propose de le télécharger au premier lancement.
+
+Pour reconstruire l'installateur : `dotnet build ValoTracker -c Release` puis `dotnet publish Installer -c Release -o dist`.
+
+## Lancer (développement)
 
 Double-clic sur le raccourci **Looker** du bureau. Pour recompiler :
 

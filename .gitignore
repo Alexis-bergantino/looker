@@ -20,3 +20,4 @@ matches/
 fix-fleche-raccourci.bat
 
 *.old
+dist/*.pdb
