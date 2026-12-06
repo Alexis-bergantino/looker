@@ -22,7 +22,8 @@ public sealed class Splash : Form
     {
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(560, 360);
+        // Taille et dessin adaptés à la mise à l'échelle de l'écran (125 %, 150 %…), sans déformation
+        Size = new Size((int)(560 * Dpi), (int)(360 * Dpi));
         BackColor = Theme.Bg;
         ShowInTaskbar = false;
         TopMost = true;
@@ -40,6 +41,8 @@ public sealed class Splash : Form
     }
 
     public double? FixedT;
+    static float Dpi { get { using var g = Graphics.FromHwnd(IntPtr.Zero); return g.DpiX / 96f; } }
+    readonly float _k = Dpi;
     double T => FixedT ?? (DateTime.UtcNow - _start).TotalSeconds;
 
     void Finish() { _timer.Stop(); Close(); }
@@ -73,7 +76,7 @@ public sealed class Splash : Form
 
         if (dive < 1)
         {
-            DrawEye(g, cx, cy, scale, (float)open, (float)spin);
+            DrawEye(g, cx, cy, scale * _k, (float)open, (float)spin);
             if (dive > 0) DrawSpeedLines(g, cx, cy, dive, spin);
         }
         else g.Clear(Pupil);
@@ -85,15 +88,24 @@ public sealed class Splash : Form
             var ws = TextRenderer.MeasureText("LOOKER", Word);
             var wr = new Rectangle((int)(cx - ws.Width / 2f), (int)(cy - ws.Height / 2f) - 8, ws.Width, ws.Height);
             TextRenderer.DrawText(g, "LOOKER", Word, wr, Lerp(Pupil, Theme.Text, word), TextFormatFlags.NoPadding);
-            float lw = (float)(140 * EaseOut(word));
-            Theme.FillRound(g, Lerp(Pupil, Theme.Red, word), new RectangleF(cx - lw / 2, wr.Bottom + 6, lw, 4), 2);
+            float lw = (float)(140 * _k * EaseOut(word));
+            Theme.FillRound(g, Lerp(Pupil, Theme.Red, word), new RectangleF(cx - lw / 2, wr.Bottom + 6 * _k, lw, 4 * _k), 2 * _k);
         }
     }
 
     /// <summary>Dessine l'œil du logo (version vectorielle) centré en (cx, cy).</summary>
     static void DrawEye(Graphics g, float cx, float cy, float s, float open, float spinDeg)
     {
-        float w = 330 * s, h = 190 * s * Math.Max(0.02f, open);
+        // L'œil garde toujours ses proportions : il s'ouvre comme des paupières (découpe qui s'agrandit), sans être écrasé
+        float w = 300 * s, h = 190 * s;
+        var lids = g.Save();
+        if (open < 1)
+        {
+            using var band = new GraphicsPath();
+            float bh = h * 1.05f * Math.Max(0.02f, open);
+            band.AddEllipse(cx - w * 0.6f, cy - bh / 2, w * 1.2f, bh);
+            g.SetClip(band);
+        }
         using var outer = Almond(cx, cy, w, h);
         using var inner = Almond(cx, cy, w * 0.84f, h * 0.70f);
 
@@ -103,7 +115,7 @@ public sealed class Splash : Form
         // L'iris tourne, découpé par la forme de l'œil
         var saved = g.Save();
         g.SetClip(inner);
-        float R = 62 * s * (0.6f + 0.4f * open);
+        float R = 62 * s;
         using (var red = new SolidBrush(Theme.Red)) g.FillEllipse(red, cx - R, cy - R, 2 * R, 2 * R);
         using (var ring = new Pen(Theme.Bg, R * 0.10f)) g.DrawEllipse(ring, cx - R * 0.72f, cy - R * 0.72f, R * 1.44f, R * 1.44f);
 
@@ -128,6 +140,7 @@ public sealed class Splash : Form
         float pr = R * 0.13f;
         using (var p = new SolidBrush(Pupil)) g.FillEllipse(p, cx - pr, cy - pr, 2 * pr, 2 * pr);
         g.Restore(saved);
+        g.Restore(lids);
     }
 
     /// <summary>Forme d'œil en amande (deux courbes de Bézier).</summary>
