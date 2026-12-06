@@ -8,7 +8,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>LookerSetup</AssemblyName>
     <RootNamespace>LookerSetup</RootNamespace>
-    <Version>2.4.0</Version>
+    <Version>2.5.0</Version>
     <RollForward>Major</RollForward>
     <ApplicationIcon>..\ValoTracker\Assets\looker.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

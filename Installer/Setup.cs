@@ -1,5 +1,4 @@
 ﻿using System.Diagnostics;
-using System.Drawing.Drawing2D;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -7,11 +6,11 @@ using Microsoft.Win32;
 namespace LookerSetup;
 
 /// <summary>
-/// Installateur de Looker, sans droits administrateur :
-///  - installe dans %LOCALAPPDATA%\Programs\Looker, crée les raccourcis (menu Démarrer + bureau),
-///  - s'inscrit dans « Applications installées » de Windows (boutons Modifier et Désinstaller),
-///  - répare (recopie les fichiers et recrée raccourcis/inscription) ou désinstalle.
-/// Arguments : /repair, /uninstall (utilisés par Windows), /quiet (sans fenêtre).
+/// Installateur de Looker, sans droits administrateur.
+///  - Installe dans le dossier choisi (par défaut %LOCALAPPDATA%\Programs\Looker), crée les raccourcis,
+///  - s'inscrit dans « Applications installées » (boutons Modifier et Désinstaller),
+///  - répare / met à jour au même endroit, ou désinstalle.
+/// Arguments : /repair, /uninstall (utilisés par Windows), /quiet (sans fenêtre), /relaunch (relance Looker après).
 /// </summary>
 static class Program
 {
@@ -19,22 +18,25 @@ static class Program
     static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        bool quiet = args.Any(a => a.Equals("/quiet", StringComparison.OrdinalIgnoreCase));
-        string mode = args.Any(a => a.Equals("/uninstall", StringComparison.OrdinalIgnoreCase)) ? "uninstall"
-                    : args.Any(a => a.Equals("/repair", StringComparison.OrdinalIgnoreCase)) ? "repair" : null;
-        if (quiet)
+        bool Has(string a) => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
+        string mode = Has("/uninstall") ? "uninstall" : Has("/repair") ? "repair" : null;
+        if (Has("/quiet"))
         {
             try
             {
-                if (mode == "uninstall") Installer.Uninstall(false, _ => { });
-                else Installer.Install(true, _ => { });
-                if (args.Any(a => a.Equals("/relaunch", StringComparison.OrdinalIgnoreCase)) && File.Exists(Installer.Exe))
-                    Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true });
+                if (mode == "uninstall") Installer.Uninstall(false, (_, _) => { });
+                else
+                {
+                    var dirArg = args.FirstOrDefault(a => a.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase));
+                    var dir = dirArg != null ? Installer.Normalize(dirArg[5..]) : Installer.InstalledDir ?? Installer.DefaultDir;
+                    Installer.Install(dir, Installer.InstalledDir == null || Installer.HasDesktopShortcut, (_, _) => { });
+                }
+                if (Has("/relaunch") && File.Exists(Installer.Exe)) Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true });
                 return 0;
             }
             catch { return 1; }
         }
-        Application.Run(new SetupForm(mode));
+        Application.Run(new Wizard(mode));
         return 0;
     }
 }
@@ -43,264 +45,187 @@ static class Installer
 {
     public const string AppName = "Looker";
     public static readonly string Version = Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "?";
-    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName);
-    public static string Exe => Path.Combine(Dir, "Looker.exe");
-    static string Uninstaller => Path.Combine(Dir, "LookerSetup.exe");
-    static readonly string StartMenuLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Looker.lnk");
-    static readonly string DesktopLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Looker.lnk");
+    public static readonly string DefaultDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName);
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Looker";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    static readonly string StartMenuLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Looker.lnk");
+    static readonly string DesktopLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Looker.lnk");
     public static readonly string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Looker");
+    static readonly string[] AppFiles = { "Looker.exe", "Looker.dll", "Looker.runtimeconfig.json", "Looker.deps.json", "LookerSetup.exe" };
 
-    public static bool IsInstalled => File.Exists(Exe);
-
-    public static string InstalledVersion
+    /// <summary>Dossier où Looker est installé (lu dans l'inscription Windows), ou null.</summary>
+    public static string InstalledDir
     {
         get
         {
             using var k = Registry.CurrentUser.OpenSubKey(UninstallKey);
-            return k?.GetValue("DisplayVersion") as string;
+            var d = k?.GetValue("InstallLocation") as string;
+            if (d != null && File.Exists(Path.Combine(d, "Looker.exe"))) return d;
+            return File.Exists(Path.Combine(DefaultDir, "Looker.exe")) ? DefaultDir : null;
         }
     }
 
-    /// <summary>Le .NET Desktop Runtime 6 ou plus récent est-il présent ? (nécessaire pour lancer Looker)</summary>
+    public static string Dir => InstalledDir ?? DefaultDir;
+    public static string Exe => Path.Combine(Dir, "Looker.exe");
+    public static bool IsInstalled => InstalledDir != null;
+    public static bool HasDesktopShortcut => File.Exists(DesktopLnk);
+
+    public static string InstalledVersion
+    {
+        get { using var k = Registry.CurrentUser.OpenSubKey(UninstallKey); return k?.GetValue("DisplayVersion") as string; }
+    }
+
+    /// <summary>Le dossier choisi : on installe toujours dans un sous-dossier « Looker » (jamais en vrac dans un dossier existant).</summary>
+    public static string Normalize(string chosen)
+    {
+        var full = Path.GetFullPath(chosen.Trim().Trim('"'));
+        return string.Equals(Path.GetFileName(full.TrimEnd('\\')), AppName, StringComparison.OrdinalIgnoreCase) ? full : Path.Combine(full, AppName);
+    }
+
+    /// <summary>Vérifie qu'on peut écrire dans le dossier (sans droits administrateur).</summary>
+    public static string CheckWritable(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var probe = Path.Combine(dir, ".looker-test");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return null;
+        }
+        catch (UnauthorizedAccessException) { return "Ce dossier demande des droits administrateur. Choisis un dossier personnel (Documents, AppData, un autre disque…)."; }
+        catch (Exception ex) { return "Dossier inutilisable : " + ex.Message; }
+    }
+
     public static bool RuntimeOk()
     {
         try
         {
             var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "shared", "Microsoft.WindowsDesktop.App");
-            return Directory.Exists(root) && Directory.GetDirectories(root).Any(d => int.TryParse(Path.GetFileName(d).Split('.')[0], out var major) && major >= 6);
+            return Directory.Exists(root) && Directory.GetDirectories(root).Any(d => int.TryParse(Path.GetFileName(d).Split('.')[0], out var m) && m >= 6);
         }
         catch { return false; }
     }
 
-    static void CloseLooker(Action<string> log)
+    static void CloseLooker()
     {
         foreach (var p in Process.GetProcessesByName("Looker"))
         {
-            try { log("Fermeture de Looker…"); p.Kill(); p.WaitForExit(5000); } catch { }
+            try { p.Kill(); p.WaitForExit(5000); } catch { }
             finally { p.Dispose(); }
         }
     }
 
-    /// <summary>Installation ou réparation : les deux font la même chose (tout est recopié et réinscrit).</summary>
-    public static void Install(bool desktopShortcut, Action<string> log)
+    /// <summary>Installation / réparation / mise à jour. progress(étape, fraction 0..1).</summary>
+    public static void Install(string dir, bool desktopShortcut, Action<string, double> progress)
     {
-        CloseLooker(log);
-        Directory.CreateDirectory(Dir);
+        progress("Préparation…", 0.05);
+        CloseLooker();
+        var old = InstalledDir;
+        Directory.CreateDirectory(dir);
 
-        log("Copie des fichiers…");
+        progress("Copie des fichiers…", 0.2);
         var asm = Assembly.GetExecutingAssembly();
-        foreach (var name in asm.GetManifestResourceNames().Where(n => n.StartsWith("app/")))
+        var res = asm.GetManifestResourceNames().Where(n => n.StartsWith("app/")).ToList();
+        for (int i = 0; i < res.Count; i++)
         {
-            using var src = asm.GetManifestResourceStream(name);
-            using var dst = File.Create(Path.Combine(Dir, name[4..]));
+            using var src = asm.GetManifestResourceStream(res[i]);
+            using var dst = File.Create(Path.Combine(dir, res[i][4..]));
             src.CopyTo(dst);
+            progress("Copie des fichiers…", 0.2 + 0.4 * (i + 1) / res.Count);
         }
-        // Une copie de l'installateur sert de désinstallateur / réparateur
+        var uninstaller = Path.Combine(dir, "LookerSetup.exe");
         var self = Environment.ProcessPath;
-        if (self != null && !string.Equals(Path.GetFullPath(self), Path.GetFullPath(Uninstaller), StringComparison.OrdinalIgnoreCase))
-            File.Copy(self, Uninstaller, true);
+        if (self != null && !string.Equals(Path.GetFullPath(self), Path.GetFullPath(uninstaller), StringComparison.OrdinalIgnoreCase))
+            File.Copy(self, uninstaller, true);
 
-        log("Création des raccourcis…");
-        Shortcut(StartMenuLnk);
-        if (desktopShortcut) Shortcut(DesktopLnk);
+        // Changement de dossier : on retire l'ancienne copie
+        if (old != null && !string.Equals(Path.GetFullPath(old), Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase))
+            RemoveAppFiles(old);
 
-        log("Inscription dans Windows…");
+        progress("Création des raccourcis…", 0.7);
+        var exe = Path.Combine(dir, "Looker.exe");
+        Shortcut(StartMenuLnk, exe, dir);
+        if (desktopShortcut) Shortcut(DesktopLnk, exe, dir); else TryDelete(DesktopLnk);
+
+        progress("Inscription dans Windows…", 0.85);
         using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
         {
             k.SetValue("DisplayName", AppName);
             k.SetValue("DisplayVersion", Version);
             k.SetValue("Publisher", "Alexis");
-            k.SetValue("DisplayIcon", Exe + ",0");
-            k.SetValue("InstallLocation", Dir);
-            k.SetValue("UninstallString", $"\"{Uninstaller}\" /uninstall");
-            k.SetValue("QuietUninstallString", $"\"{Uninstaller}\" /uninstall /quiet");
-            k.SetValue("ModifyPath", $"\"{Uninstaller}\" /repair");
+            k.SetValue("DisplayIcon", exe + ",0");
+            k.SetValue("InstallLocation", dir);
+            k.SetValue("UninstallString", $"\"{uninstaller}\" /uninstall");
+            k.SetValue("QuietUninstallString", $"\"{uninstaller}\" /uninstall /quiet");
+            k.SetValue("ModifyPath", $"\"{uninstaller}\" /repair");
             k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-            k.SetValue("EstimatedSize", (int)(DirSize(Dir) / 1024), RegistryValueKind.DWord);
+            k.SetValue("EstimatedSize", (int)(Directory.GetFiles(dir).Sum(f => new FileInfo(f).Length) / 1024), RegistryValueKind.DWord);
             k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
         }
-        // Si l'ouverture automatique avec Valorant était activée, elle pointe maintenant vers la version installée
         using (var run = Registry.CurrentUser.OpenSubKey(RunKey, true))
-            if (run?.GetValue(AppName) != null) run.SetValue(AppName, $"\"{Exe}\" --background");
-
-        log("Terminé.");
+            if (run?.GetValue(AppName) != null) run.SetValue(AppName, $"\"{exe}\" --background");
+        progress("Terminé", 1);
     }
 
-    public static void Uninstall(bool deleteData, Action<string> log)
+    public static void Uninstall(bool deleteData, Action<string, double> progress)
     {
-        CloseLooker(log);
-        log("Suppression des raccourcis…");
+        var dir = InstalledDir ?? DefaultDir;
+        progress("Fermeture de Looker…", 0.1);
+        CloseLooker();
+        progress("Suppression des raccourcis…", 0.3);
         TryDelete(StartMenuLnk);
         TryDelete(DesktopLnk);
-        log("Désinscription de Windows…");
+        progress("Désinscription de Windows…", 0.5);
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
         using (var run = Registry.CurrentUser.OpenSubKey(RunKey, true)) run?.DeleteValue(AppName, false);
         if (deleteData)
         {
-            log("Suppression de tes données…");
+            progress("Suppression de tes données…", 0.65);
             try { Directory.Delete(DataDir, true); } catch { }
         }
-        log("Suppression des fichiers…");
-        foreach (var f in Directory.Exists(Dir) ? Directory.GetFiles(Dir) : Array.Empty<string>())
-            if (!string.Equals(Path.GetFullPath(f), Path.GetFullPath(Environment.ProcessPath ?? ""), StringComparison.OrdinalIgnoreCase))
-                TryDelete(f);
-        // L'installateur ne peut pas se supprimer lui-même pendant qu'il tourne : on laisse Windows finir après sa fermeture.
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & rmdir /s /q \"{Dir}\"")
-        { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
-        log("Looker est désinstallé.");
+        progress("Suppression des fichiers…", 0.85);
+        RemoveAppFiles(dir);
+        progress("Terminé", 1);
+    }
+
+    /// <summary>Retire uniquement les fichiers de Looker (jamais d'autres fichiers d'un dossier choisi), puis le dossier s'il est vide.</summary>
+    static void RemoveAppFiles(string dir)
+    {
+        if (!Directory.Exists(dir)) return;
+        var self = Path.GetFullPath(Environment.ProcessPath ?? "");
+        bool selfInside = false;
+        foreach (var name in AppFiles.Concat(new[] { "Looker.exe.old", "Looker.dll.old", "Looker.pdb" }))
+        {
+            var f = Path.Combine(dir, name);
+            if (string.Equals(Path.GetFullPath(f), self, StringComparison.OrdinalIgnoreCase)) { selfInside = true; continue; }
+            TryDelete(f);
+        }
+        if (selfInside)
+        {
+            // L'installateur ne peut pas s'effacer pendant qu'il tourne : Windows s'en charge juste après.
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & del /f /q \"{self}\" & rmdir \"{dir}\"")
+            { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+        }
+        else try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
     }
 
     static void TryDelete(string f) { try { if (File.Exists(f)) File.Delete(f); } catch { } }
 
-    static long DirSize(string d) => Directory.GetFiles(d).Sum(f => new FileInfo(f).Length);
-
-    static void Shortcut(string lnk)
+    static void Shortcut(string lnk, string exe, string dir)
     {
         var t = Type.GetTypeFromProgID("WScript.Shell");
         dynamic shell = Activator.CreateInstance(t);
         try
         {
             dynamic sc = shell.CreateShortcut(lnk);
-            sc.TargetPath = Exe;
-            sc.WorkingDirectory = Dir;
-            sc.IconLocation = Exe + ",0";
+            sc.TargetPath = exe;
+            sc.WorkingDirectory = dir;
+            sc.IconLocation = exe + ",0";
             sc.Description = "Looker - tracker Valorant";
             sc.Save();
             Marshal.FinalReleaseComObject(sc);
         }
         finally { Marshal.FinalReleaseComObject(shell); }
-    }
-}
-
-/// <summary>Fenêtre de l'installateur, aux couleurs de Looker.</summary>
-sealed class SetupForm : Form
-{
-    static readonly Color Bg = Color.FromArgb(15, 25, 35), Surface = Color.FromArgb(25, 37, 49), Red = Color.FromArgb(255, 70, 85),
-        Text1 = Color.FromArgb(236, 232, 225), Muted = Color.FromArgb(139, 151, 163), Green = Color.FromArgb(61, 217, 179);
-    static readonly Font Title = new(FontFamily.Families.Any(f => f.Name == "Bahnschrift") ? "Bahnschrift" : "Segoe UI", 20f, FontStyle.Bold);
-    static readonly Font Body = new("Segoe UI", 10f), Bold = new("Segoe UI Semibold", 10f);
-
-    readonly Label _status = new() { AutoSize = false, Height = 44, ForeColor = Muted, Font = Body, Dock = DockStyle.Bottom, TextAlign = ContentAlignment.MiddleLeft };
-    readonly FlowLayoutPanel _buttons = new() { Dock = DockStyle.Bottom, Height = 50, BackColor = Bg, FlowDirection = FlowDirection.RightToLeft };
-    readonly CheckBox _desktop = new() { Text = "Créer un raccourci sur le bureau", Checked = true, AutoSize = true, ForeColor = Text1, Font = Body };
-    readonly CheckBox _wipe = new() { Text = "Supprimer aussi mes données (historique, réglages)", AutoSize = true, ForeColor = Text1, Font = Body };
-    readonly Label _info = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Text1, Font = Body, Padding = new Padding(0, 6, 0, 0) };
-    readonly Image _logo;
-
-    public SetupForm(string mode)
-    {
-        Text = "Installation de Looker";
-        Size = new Size(660, 410); MinimumSize = Size; MaximizeBox = false; FormBorderStyle = FormBorderStyle.FixedSingle;
-        StartPosition = FormStartPosition.CenterScreen; BackColor = Bg; ForeColor = Text1; Font = Body;
-        Padding = new Padding(28, 96, 28, 16);
-        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath); } catch { }
-        using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png")) _logo = s == null ? null : new Bitmap(s);
-
-        var options = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, BackColor = Bg };
-        Controls.Add(_info);
-        Controls.Add(options);
-        Controls.Add(_buttons);
-        Controls.Add(_status);
-
-        bool installed = Installer.IsInstalled;
-        if (mode == "uninstall") ShowUninstall(options);
-        else if (installed) ShowInstalled(options, mode == "repair");
-        else ShowFresh(options);
-
-        if (!Installer.RuntimeOk())
-            _status.Text = "Attention : Looker a besoin du « .NET Desktop Runtime » (version 6 ou plus). Windows proposera de l'installer au premier lancement.";
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        try { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); } catch { }
-    }
-
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        var g = e.Graphics;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (_logo != null) g.DrawImage(_logo, 28, 24, 52, 52);
-        TextRenderer.DrawText(g, "LOOKER", Title, new Point(92, 22), Text1);
-        TextRenderer.DrawText(g, $"Tracker Valorant · version {Installer.Version}", Body, new Point(95, 56), Muted);
-    }
-
-    void ShowFresh(FlowLayoutPanel options)
-    {
-        _info.Text = $"Looker va être installé pour ton compte Windows, sans droits administrateur :\n\n" +
-                     $"• dossier : {Installer.Dir}\n• raccourci dans le menu Démarrer (recherche Windows)\n• inscription dans « Applications installées » pour le réparer ou le désinstaller.";
-        options.Controls.Add(_desktop);
-        Button("Installer", true, () => Run(log => Installer.Install(_desktop.Checked, log), done: true));
-        Button("Annuler", false, Close);
-    }
-
-    void ShowInstalled(FlowLayoutPanel options, bool repairAsked)
-    {
-        var v = Installer.InstalledVersion ?? "?";
-        _info.Text = $"Looker est déjà installé (version {v}).\n\n" +
-                     "• Réparer / mettre à jour : recopie l'appli et recrée les raccourcis\n   (ton historique et tes réglages sont gardés).\n" +
-                     "• Désinstaller : retire l'appli, ses raccourcis et son inscription dans Windows.";
-        options.Controls.Add(_desktop);
-        Button(repairAsked ? "Réparer" : "Réparer / mettre à jour", true, () => Run(log => Installer.Install(_desktop.Checked, log), done: true));
-        Button("Désinstaller", false, () => { Controls.Clear(); Controls.Add(_info); var o = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36, BackColor = Bg }; Controls.Add(o); Controls.Add(_buttons); Controls.Add(_status); ShowUninstall(o); });
-    }
-
-    void ShowUninstall(FlowLayoutPanel options)
-    {
-        _buttons.Controls.Clear();
-        options.Controls.Clear();
-        _info.Text = "Désinstaller Looker ?\n\nL'appli, ses raccourcis et son inscription dans Windows seront retirés. " +
-                     "Coche la case ci-dessous si tu veux aussi effacer ton historique et tes réglages.";
-        options.Controls.Add(_wipe);
-        Button("Désinstaller", true, () => Run(log => Installer.Uninstall(_wipe.Checked, log), done: false));
-        Button("Annuler", false, Close);
-    }
-
-    void Button(string text, bool primary, Action click)
-    {
-        var b = new Button
-        {
-            Text = text, AutoSize = true, Padding = new Padding(14, 4, 14, 4), FlatStyle = FlatStyle.Flat, Font = Bold, Cursor = Cursors.Hand,
-            BackColor = primary ? Red : Surface, ForeColor = primary ? Color.White : Text1, Margin = new Padding(8, 6, 0, 0)
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.Click += (_, _) => click();
-        _buttons.Controls.Add(b);
-    }
-
-    void Run(Action<Action<string>> work, bool done)
-    {
-        foreach (Control c in _buttons.Controls) c.Enabled = false;
-        void Log(string s) { _status.ForeColor = Muted; _status.Text = s; _status.Refresh(); }
-        try
-        {
-            work(Log);
-            _status.ForeColor = Green;
-            _buttons.Controls.Clear();
-            if (done)
-            {
-                _status.Text = "Looker est installé. Tu le trouves dans le menu Démarrer.";
-                Button("Lancer Looker", true, () => { Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true }); Close(); });
-                Button("Fermer", false, Close);
-            }
-            else
-            {
-                _status.Text = "Looker est désinstallé.";
-                Button("Fermer", true, Close);
-            }
-        }
-        catch (Exception ex)
-        {
-            _status.ForeColor = Red;
-            _status.Text = "Erreur : " + ex.Message;
-            foreach (Control c in _buttons.Controls) c.Enabled = true;
-        }
     }
 }
