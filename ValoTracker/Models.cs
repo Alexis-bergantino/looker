@@ -56,6 +56,8 @@ public sealed class RrPoint
     public int Tier { get; set; }
     public int Rr { get; set; }
     public int Earned { get; set; }
+    public bool Shield { get; set; }    // défaite (en partie) absorbée par le bouclier de rang
+    [System.Text.Json.Serialization.JsonIgnore] public int? RealDelta;   // RR réellement gagné/perdu
     public int Value => Tier * 100 + Rr;   // valeur continue pour la courbe
 }
 

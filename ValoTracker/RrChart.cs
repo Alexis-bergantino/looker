@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Globalization;
 
 namespace ValoTracker;
@@ -9,6 +9,8 @@ public sealed class RrChart : Control
     List<RrPoint> _pts = new();
     int _hover = -1;
     public Func<string, string> MapName = m => m;
+    /// <summary>Résultat réel de la partie (true = victoire, false = défaite, null = inconnu).</summary>
+    public Func<RrPoint, bool?> ResultOf = p => p.Earned > 0 ? true : p.Earned < 0 || p.Shield ? false : null;
     static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
 
     public RrChart()
@@ -100,7 +102,8 @@ public sealed class RrChart : Control
 
         for (int i = 0; i < pts.Length; i++)
         {
-            var c = _pts[i].Earned > 0 ? Theme.Win : _pts[i].Earned < 0 ? Theme.Loss : Theme.Muted;
+            var res = ResultOf(_pts[i]);
+            var c = res == true ? Theme.Win : res == false ? Theme.Loss : Theme.Muted;
             float rad = i == _hover ? 6 : 4;
             using var b = new SolidBrush(c);
             g.FillEllipse(b, pts[i].X - rad, pts[i].Y - rad, rad * 2, rad * 2);
@@ -116,14 +119,14 @@ public sealed class RrChart : Control
             var p = _pts[_hover];
             var lines = new[]
             {
-                $"{(p.Earned >= 0 ? "+" : "")}{p.Earned} RR  ·  {MapName(p.Map)}",
+                $"{(ResultOf(p) == true ? "Victoire" : ResultOf(p) == false ? "Défaite" : "Égalité")}  ·  {(p.RealDelta ?? p.Earned) switch { var d => (d >= 0 ? "+" : "") + d + " RR" }}{(p.Shield ? " (bouclier)" : "")}  ·  {MapName(p.Map)}",
                 $"{Labels.Tier(p.Tier)} · {p.Rr} RR  ·  {Date(p.StartMs)}"
             };
             int w = lines.Max(l => TextRenderer.MeasureText(l, Theme.SmallBold).Width) + 24;
             var at = pts[_hover];
             var box = new RectangleF(Math.Min(at.X + 12, Width - w - 8), Math.Max(8, at.Y - 54), w, 46);
             Theme.FillRound(g, Theme.SurfaceHi, box, 10);
-            TextRenderer.DrawText(g, lines[0], Theme.SmallBold, new Rectangle((int)box.X + 12, (int)box.Y + 6, w, 18), p.Earned >= 0 ? Theme.Win : Theme.Loss, TextFormatFlags.Left);
+            TextRenderer.DrawText(g, lines[0], Theme.SmallBold, new Rectangle((int)box.X + 12, (int)box.Y + 6, w, 18), ResultOf(p) == false ? Theme.Loss : ResultOf(p) == true ? Theme.Win : Theme.Text, TextFormatFlags.Left);
             TextRenderer.DrawText(g, lines[1], Theme.Small, new Rectangle((int)box.X + 12, (int)box.Y + 24, w, 18), Theme.Text, TextFormatFlags.Left);
         }
     }

@@ -269,6 +269,7 @@ public sealed class MainForm : Form
         var tiles = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
         tiles.Controls.AddRange(new Control[] { _pRank, _pDelta, _pRecord, _pBest });
         _chart.MapName = m => _t.Store.Map(m);
+        _chart.ResultOf = RankedResult;
         var chartBox = new Panel { BackColor = Theme.Bg, Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
         chartBox.Controls.Add(_chart);
         return Stack(Heading("Progression du RR"), Hint("Tes parties classées, une par point. Passe la souris sur un point pour le détail."), tiles, chartBox);
@@ -578,12 +579,30 @@ public sealed class MainForm : Form
         else if (pts.Count > 0) _pRank.Set(Labels.Tier(pts[^1].Tier), $"{pts[^1].Rr} RR", Theme.TierColor(pts[^1].Tier));
         else _pRank.Set("–", "s'affiche quand Valorant est lancé");
         if (pts.Count == 0) { _pDelta.Set("–"); _pRecord.Set("–"); _pBest.Set("–"); return; }
-        int sum = pts.Sum(p => p.Earned);
+        // Bouclier de rang : défaite annoncée par Riot mais rang et RR inchangés
+        for (int i = 1; i < pts.Count; i++)
+        {
+            pts[i].RealDelta = pts[i].Value - pts[i - 1].Value;
+            if (pts[i].Earned < 0 && pts[i].RealDelta > pts[i].Earned) pts[i].Shield = true;
+        }
+        int sum = pts[^1].Value - (pts[0].Value - (pts[0].Shield ? 0 : pts[0].Earned));
         _pDelta.Set($"{(sum >= 0 ? "+" : "")}{sum} RR", $"sur {pts.Count} parties classées", sum >= 0 ? Theme.Win : Theme.Loss);
-        int w = pts.Count(p => p.Earned > 0), l = pts.Count(p => p.Earned < 0);
+        int w = pts.Count(p => RankedResult(p) == true), l = pts.Count(p => RankedResult(p) == false);
         _pRecord.Set($"{w} V  ·  {l} D", $"{(w + l > 0 ? 100.0 * w / (w + l) : 0):0} % de victoires", WrColor(w + l > 0 ? 100.0 * w / (w + l) : 0));
         var best = pts.OrderByDescending(p => p.Value).First();
         _pBest.Set(Labels.Tier(best.Tier), $"{best.Rr} RR · le {DateTimeOffset.FromUnixTimeMilliseconds(best.StartMs).LocalDateTime.ToString("d MMM", Fr)}", Theme.TierColor(best.Tier));
+    }
+
+    /// <summary>
+    /// Vrai résultat d'une partie classée : d'après la partie enregistrée si on l'a,
+    /// sinon d'après le RR (une défaite absorbée par le bouclier de rang donne 0 RR mais reste une défaite).
+    /// </summary>
+    bool? RankedResult(RrPoint p)
+    {
+        var me = _t.Me;
+        if (p.MatchId != null && _t.Store.Matches.TryGetValue(p.MatchId, out var m) && m.Find(me) is { } mine)
+            return m.WinningTeam == null ? null : mine.TeamId == m.WinningTeam;
+        return p.Earned > 0 ? true : p.Earned < 0 || p.Shield ? false : null;
     }
 
     void RefreshMaps()

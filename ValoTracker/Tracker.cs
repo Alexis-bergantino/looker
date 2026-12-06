@@ -36,7 +36,8 @@ public sealed class Tracker
             Map = (string)x["MapID"],
             Tier = (int?)x["TierAfterUpdate"] ?? 0,
             Rr = (int?)x["RankedRatingAfterUpdate"] ?? 0,
-            Earned = (int?)x["RankedRatingEarned"] ?? 0
+            Earned = (int?)x["RankedRatingEarned"] ?? 0,
+            Shield = (bool?)x["WasDerankProtected"] ?? false
         }).Where(p => p.Tier > 0);
         if (Store.MergeRr(pts)) MatchesChanged?.Invoke();
     }
@@ -178,8 +179,8 @@ public sealed class Tracker
             var added = await SyncHistoryAsync(5);
             _syncAttempts++;
             if (added > 0) { await RefreshMyRankAsync(); await SyncRrAsync(); }
-            if (added > 0 || _syncAttempts >= 6) _pendingSync = false;
-            else _nextSync = DateTime.UtcNow.AddSeconds(30);
+            if (added > 0 || _syncAttempts >= 14) _pendingSync = false;   // ~12 min de tentatives
+            else _nextSync = DateTime.UtcNow.AddSeconds(_syncAttempts < 6 ? 30 : 60);
         }
     }
 
