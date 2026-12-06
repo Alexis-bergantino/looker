@@ -66,18 +66,26 @@ public sealed class MainForm : Form
         _updateBtn.Enabled = false;
         try
         {
-            if (_update?.State == Updater.State.Available)
+            if (_update?.State != Updater.State.Available)
             {
-                await Updater.DownloadAndInstallAsync(_update, s => _updateLabel.Text = s);
-                _quitting = true;      // l'installateur prend le relais et relancera Looker
-                Close();
-                return;
+                _updateLabel.Text = "Vérification sur GitHub…";
+                ShowUpdate(await Updater.CheckAsync());
             }
-            _updateLabel.Text = "Vérification sur GitHub…";
-            ShowUpdate(await Updater.CheckAsync());
+            if (_update?.State == Updater.State.Available) await OfferUpdateAsync();
         }
         catch (Exception ex) { _updateLabel.Text = "Mise à jour impossible : " + ex.Message; }
         finally { if (!IsDisposed) _updateBtn.Enabled = true; }
+    }
+
+    /// <summary>Montre les nouveautés et propose d'installer ; l'installateur relance Looker ensuite.</summary>
+    async Task OfferUpdateAsync()
+    {
+        using var dlg = new UpdateDialog(_update, Icon);
+        dlg.ShowDialog(this);
+        if (!dlg.UpdateNow) return;
+        await Updater.DownloadAndInstallAsync(_update, s => { _updateLabel.Text = s; _status.Text = s; });
+        _quitting = true;
+        Close();
     }
 
     void ShowUpdate(Updater.Result r)
@@ -162,7 +170,7 @@ public sealed class MainForm : Form
         base.OnShown(e);
         // Une fois l'interface affichée, on rend au système la mémoire du démarrage.
         BeginInvoke(new Action(Theme.TrimMemory));
-        if (!TestMode && (DateTime.UtcNow - _t.Store.Config.LastUpdateCheck).TotalHours >= 24)
+        if (!TestMode && _t.Store.Config.DailyUpdateCheck && (DateTime.UtcNow - _t.Store.Config.LastUpdateCheck).TotalHours >= 24)
             BeginInvoke(new Action(async () =>
             {
                 var r = await Updater.CheckAsync();
@@ -171,13 +179,24 @@ public sealed class MainForm : Form
                 if (r.State == Updater.State.Available)
                 {
                     _status.Text = $"Nouvelle version {r.Latest} disponible : Réglages > Installer la version {r.Latest}.";
-                    _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible (Réglages).", ToolTipIcon.None);
+                    // Pas de fenêtre par-dessus le jeu : en partie ou caché, juste une notification
+                    bool inGame = System.Diagnostics.Process.GetProcessesByName("VALORANT-Win64-Shipping").Length > 0;
+                    if (Visible && !inGame) await OfferUpdateAsync();
+                    else _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible : ouvre Looker > Réglages > Installer.", ToolTipIcon.None);
                 }
             }));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-sheet") && _t.Me != null)
             BeginInvoke(new Action(() => OpenSheet(_t.Me, "Moi")));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-finished") && MyMatches().FirstOrDefault() is { } lastM)
             ShowFinished(lastM);
+        if (TestMode && Environment.GetCommandLineArgs().Contains("--test-update"))
+            BeginInvoke(new Action(async () =>
+            {
+                var r = await Updater.CheckAsync();
+                _update = r with { State = Updater.State.Available, Changes = r.Changes ?? new() { (r.Latest ?? new Version(0, 0, 0), "## Nouveau\n\n- **Exemple** de note") } };
+                using var dlg = new UpdateDialog(_update, Icon) { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000) };
+                dlg.ShowDialog(this);
+            }));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-recap") && _t.Me != null)
         {
             var last = MyMatches().FirstOrDefault();
@@ -388,6 +407,9 @@ public sealed class MainForm : Form
 
         flow.Controls.Add(new Label { Text = "MISES À JOUR", Font = Theme.Section, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 24, 0, 6) });
         _updateLabel.Text = $"Version installée : {Updater.Current}";
+        var daily = new Toggle { Text = "Vérifier chaque jour s'il existe une nouvelle version et me la proposer", Initial = cfg.DailyUpdateCheck, Margin = new Padding(0, 0, 0, 6) };
+        daily.CheckedChanged += (_, _) => { cfg.DailyUpdateCheck = daily.Checked; _t.Store.SaveConfig(); };
+        flow.Controls.Add(daily);
         flow.Controls.Add(_updateLabel);
         var updRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 8, 0, 0) };
         _updateBtn.Click += async (_, _) => await UpdateClickAsync();

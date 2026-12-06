@@ -235,6 +235,8 @@ public sealed class Config
     public bool SessionRecap { get; set; } = true;
     /// <summary>Dernière vérification de mise à jour sur GitHub.</summary>
     public DateTime LastUpdateCheck { get; set; }
+    /// <summary>Vérifier chaque jour s'il existe une nouvelle version et la proposer.</summary>
+    public bool DailyUpdateCheck { get; set; } = true;
     /// <summary>Looker démarre discrètement avec Windows et s'ouvre tout seul quand Valorant se lance.</summary>
     public bool OpenWithValorant { get; set; }
 }

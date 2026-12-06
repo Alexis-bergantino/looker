@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 
@@ -26,32 +26,62 @@ public static class Updater
 
     public enum State { UpToDate, Available, Private, Error }
 
-    public sealed record Result(State State, Version Latest, string SetupUrl, string Message);
+    public sealed record Result(State State, Version Latest, string SetupUrl, string Message, List<(Version version, string notes)> Changes = null);
 
     public static async Task<Result> CheckAsync()
     {
         try
         {
-            using var res = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            using var res = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=15");
             if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
-                return new Result(State.Private, null, null, "Impossible de vérifier : le dépôt GitHub est privé (ou n'a pas encore de version publiée).");
+                return new Result(State.Private, null, null, "Impossible de vérifier : le dépôt GitHub est privé.");
             if (!res.IsSuccessStatusCode)
                 return new Result(State.Error, null, null, $"GitHub ne répond pas ({(int)res.StatusCode}). Réessaie plus tard.");
             using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
-            var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
-            if (!Version.TryParse(tag.TrimStart('v', 'V'), out var latest))
-                return new Result(State.Error, null, null, "Numéro de version illisible sur GitHub.");
-            latest = new Version(latest.Major, latest.Minor, Math.Max(0, latest.Build));
-            string url = null;
-            foreach (var a in doc.RootElement.GetProperty("assets").EnumerateArray())
-                if (a.GetProperty("name").GetString() == "LookerSetup.exe") url = a.GetProperty("browser_download_url").GetString();
-            if (latest <= Current) return new Result(State.UpToDate, latest, url, $"Looker est à jour (version {Current}).");
-            if (url == null) return new Result(State.Error, latest, null, $"La version {latest} existe mais sans installateur joint.");
-            return new Result(State.Available, latest, url, $"Nouvelle version disponible : {latest} (tu as la {Current}).");
+            // Versions publiées (hors brouillons et préversions), de la plus récente à la plus ancienne
+            var releases = new List<(Version v, string notes, string url)>();
+            foreach (var r in doc.RootElement.EnumerateArray())
+            {
+                if (r.GetProperty("draft").GetBoolean() || r.GetProperty("prerelease").GetBoolean()) continue;
+                if (!Version.TryParse((r.GetProperty("tag_name").GetString() ?? "").TrimStart('v', 'V'), out var v)) continue;
+                v = new Version(v.Major, v.Minor, Math.Max(0, v.Build));
+                string url = null;
+                foreach (var a in r.GetProperty("assets").EnumerateArray())
+                    if (a.GetProperty("name").GetString() == "LookerSetup.exe") url = a.GetProperty("browser_download_url").GetString();
+                releases.Add((v, r.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "", url));
+            }
+            if (releases.Count == 0) return new Result(State.Error, null, null, "Aucune version publiée sur GitHub.");
+            var latest = releases.OrderByDescending(r => r.v).First();
+            if (latest.v <= Current) return new Result(State.UpToDate, latest.v, latest.url, $"Looker est à jour (version {Current}).");
+            if (latest.url == null) return new Result(State.Error, latest.v, null, $"La version {latest.v} existe mais sans installateur joint.");
+            var changes = releases.Where(r => r.v > Current).OrderByDescending(r => r.v).Select(r => (r.v, r.notes)).ToList();
+            return new Result(State.Available, latest.v, latest.url, $"Nouvelle version disponible : {latest.v} (tu as la {Current}).", changes);
         }
         catch (Exception ex) { return new Result(State.Error, null, null, "Pas de connexion à GitHub : " + ex.Message); }
     }
 
+    /// <summary>Notes de version en texte simple (sans la syntaxe Markdown), sans la partie « comment installer ».</summary>
+    public static string PlainNotes(string md)
+    {
+        var lines = new List<string>();
+        bool skip = false;
+        foreach (var raw in (md ?? "").Replace("\r", "").Split('\n'))
+        {
+            var l = raw.TrimEnd();
+            if (l.StartsWith("#"))
+            {
+                var title = l.TrimStart('#', ' ');
+                skip = title.StartsWith("Installer", StringComparison.OrdinalIgnoreCase);
+                if (!skip) lines.Add(title.ToUpperInvariant());
+                continue;
+            }
+            if (skip || l.StartsWith("Outil non officiel")) continue;
+            l = l.Replace("**", "").Replace("`", "");
+            if (l.StartsWith("- ") || l.StartsWith("* ")) l = "•  " + l[2..];
+            if (l.Length > 0 || (lines.Count > 0 && lines[^1].Length > 0)) lines.Add(l);
+        }
+        return string.Join("\n", lines).Trim();
+    }
     /// <summary>Télécharge l'installateur, le lance en silencieux (il ferme Looker, installe, puis relance Looker).</summary>
     public static async Task DownloadAndInstallAsync(Result r, Action<string> progress)
     {
