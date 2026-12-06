@@ -97,17 +97,18 @@ public sealed class Splash : Form
     static void DrawEye(Graphics g, float cx, float cy, float s, float open, float spinDeg)
     {
         // L'œil garde toujours ses proportions : il s'ouvre comme des paupières (découpe qui s'agrandit), sans être écrasé
-        float w = 300 * s, h = 190 * s;
+        // h = paramètre des courbes : la hauteur réelle de l'amande vaut ~1,43 × h (ratio du logo ≈ 1,7)
+        float w = 340 * s, h = 140 * s;
         var lids = g.Save();
         if (open < 1)
         {
             using var band = new GraphicsPath();
-            float bh = h * 1.05f * Math.Max(0.02f, open);
+            float bh = h * 1.5f * Math.Max(0.02f, open);
             band.AddEllipse(cx - w * 0.6f, cy - bh / 2, w * 1.2f, bh);
             g.SetClip(band);
         }
         using var outer = Almond(cx, cy, w, h);
-        using var inner = Almond(cx, cy, w * 0.84f, h * 0.70f);
+        using var inner = Almond(cx, cy, w * 0.84f, h * 0.66f);
 
         using (var red = new SolidBrush(Theme.Red)) g.FillPath(red, outer);
         using (var dark = new SolidBrush(Theme.Bg)) g.FillPath(dark, inner);
@@ -115,7 +116,7 @@ public sealed class Splash : Form
         // L'iris tourne, découpé par la forme de l'œil
         var saved = g.Save();
         g.SetClip(inner);
-        float R = 62 * s;
+        float R = 58 * s;
         using (var red = new SolidBrush(Theme.Red)) g.FillEllipse(red, cx - R, cy - R, 2 * R, 2 * R);
         using (var ring = new Pen(Theme.Bg, R * 0.10f)) g.DrawEllipse(ring, cx - R * 0.72f, cy - R * 0.72f, R * 1.44f, R * 1.44f);
 
