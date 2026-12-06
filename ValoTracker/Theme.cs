@@ -9,6 +9,7 @@ public static class Theme
     public static readonly Color Bg = Color.FromArgb(15, 25, 35);        // #0F1923
     public static readonly Color Surface = Color.FromArgb(25, 37, 49);
     public static readonly Color SurfaceHi = Color.FromArgb(33, 48, 63);
+    public static readonly Color Hover2 = Color.FromArgb(44, 60, 76);
     public static readonly Color Border = Color.FromArgb(38, 52, 66);
     public static readonly Color Red = Color.FromArgb(255, 70, 85);      // #FF4655
     public static readonly Color Text = Color.FromArgb(236, 232, 225);   // #ECE8E1
@@ -616,6 +617,8 @@ public sealed class StatTile : Control
 public sealed class VButton : Control
 {
     bool _hover;
+    /// <summary>Bouton secondaire (gris) au lieu de rouge.</summary>
+    public bool Secondary;
     public VButton(string text)
     {
         Text = text; Font = Theme.SmallBold; Cursor = Cursors.Hand;
@@ -630,7 +633,7 @@ public sealed class VButton : Control
         var g = e.Graphics;
         g.Clear(Parent?.BackColor ?? Theme.Bg);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var c = !Enabled ? Theme.Border : _hover ? Color.FromArgb(255, 100, 112) : Theme.Red;
+        var c = !Enabled ? Theme.Border : Secondary ? (_hover ? Theme.Hover2 : Theme.Surface) : _hover ? Color.FromArgb(255, 100, 112) : Theme.Red;
         Theme.FillRound(g, c, new RectangleF(0, 0, Width - 1, Height - 1), 16);
         TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }

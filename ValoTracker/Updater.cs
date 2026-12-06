@@ -22,7 +22,9 @@ public static class Updater
         return h;
     }
 
-    public static Version Current => Assembly.GetExecutingAssembly().GetName().Version is { } v ? new Version(v.Major, v.Minor, v.Build) : new Version(0, 0, 0);
+    public static Version Current =>
+        Environment.GetEnvironmentVariable("LOOKER_FAKE_VERSION") is { } fake && Version.TryParse(fake, out var fv) ? fv   // pour tester la fenêtre
+        : Assembly.GetExecutingAssembly().GetName().Version is { } v ? new Version(v.Major, v.Minor, v.Build) : new Version(0, 0, 0);
 
     public enum State { UpToDate, Available, Private, Error }
 
@@ -58,6 +60,30 @@ public static class Updater
             return new Result(State.Available, latest.v, latest.url, $"Nouvelle version disponible : {latest.v} (tu as la {Current}).", changes);
         }
         catch (Exception ex) { return new Result(State.Error, null, null, "Pas de connexion à GitHub : " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Découpe les notes d'une Release en lignes typées : "new" (section Nouveautés), "fix" (Correctifs), "info" (le reste).
+    /// La partie « Installer » est ignorée.
+    /// </summary>
+    public static List<(string kind, string text)> ParseNotes(string md)
+    {
+        var list = new List<(string, string)>();
+        string kind = "info"; bool skip = false;
+        foreach (var raw in (md ?? "").Replace("\r", "").Split('\n'))
+        {
+            var l = raw.Trim();
+            if (l.StartsWith("#"))
+            {
+                var title = l.TrimStart('#', ' ').ToLowerInvariant();
+                skip = title.StartsWith("install");
+                kind = title.Contains("correct") || title.Contains("fix") ? "fix" : title.Contains("nouv") ? "new" : "info";
+                continue;
+            }
+            if (skip || !(l.StartsWith("- ") || l.StartsWith("* "))) continue;
+            list.Add((kind, l[2..].Replace("**", "").Replace("`", "").Trim()));
+        }
+        return list;
     }
 
     /// <summary>Notes de version en texte simple (sans la syntaxe Markdown), sans la partie « comment installer ».</summary>

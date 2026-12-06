@@ -193,7 +193,7 @@ public sealed class MainForm : Form
             BeginInvoke(new Action(async () =>
             {
                 var r = await Updater.CheckAsync();
-                _update = r with { State = Updater.State.Available, Changes = r.Changes ?? new() { (r.Latest ?? new Version(0, 0, 0), "## Nouveau\n\n- **Exemple** de note") } };
+                _update = r.State == Updater.State.Available ? r : r with { State = Updater.State.Available, Changes = new() { (r.Latest ?? new Version(0, 0, 0), "## Nouveau\n\n- **Exemple** de note") } };
                 using var dlg = new UpdateDialog(_update, Icon) { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000) };
                 dlg.ShowDialog(this);
             }));
@@ -420,22 +420,31 @@ public sealed class MainForm : Form
         updRow.Controls.Add(_releasesBtn);
         flow.Controls.Add(updRow);
 
-        var quit = new VButton("Quitter Looker") { Margin = new Padding(0, 22, 0, 0) };
+        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 20, 0, 0) };
+        var quit = new VButton("Quitter Looker") { Secondary = true, Margin = new Padding(0, 0, 10, 0) };
         quit.Click += (_, _) => { _quitting = true; Close(); };
-        flow.Controls.Add(quit);
+        actions.Controls.Add(quit);
 
-        var open = new VButton("Ouvrir le dossier des données") { Margin = new Padding(0, 10, 0, 0) };
+        var open = new VButton("Ouvrir le dossier des données") { Secondary = true, Margin = Padding.Empty };
         open.Click += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", Store.Dir) { UseShellExecute = true });
-        flow.Controls.Add(open);
+        actions.Controls.Add(open);
+        flow.Controls.Add(actions);
 
+        // Avertissement : hauteur calculée d'après le texte (un Label auto-dimensionné coupait la dernière ligne)
+        const string disclaimer = "Looker lit les données que le client Riot déjà connecté sur ce PC met à disposition en local. " +
+                   "Il ne demande aucun identifiant, ne lit pas la mémoire du jeu et n'envoie tes données nulle part : " +
+                   "tout reste dans le dossier des données. Outil non officiel, non approuvé par Riot Games.";
+        var textSize = TextRenderer.MeasureText(disclaimer, Theme.Body, new Size(760, 0), TextFormatFlags.WordBreak);
         flow.Controls.Add(new Label
         {
-            AutoSize = true, MaximumSize = new Size(760, 0), ForeColor = Theme.Muted, Margin = new Padding(0, 24, 0, 0),
-            Text = "Looker lit les données que le client Riot déjà connecté sur ce PC met à disposition en local. " +
-                   "Il ne demande aucun identifiant, ne lit pas la mémoire du jeu et n'envoie tes données nulle part : " +
-                   "tout reste dans le dossier des données. Outil non officiel, non approuvé par Riot Games."
+            AutoSize = false, Size = new Size(770, textSize.Height + 8), ForeColor = Theme.Muted, Font = Theme.Body, Margin = new Padding(0, 24, 0, 16),
+            Text = disclaimer
         });
-        return Stack(Heading("Réglages"), flow);
+        // Page défilante : tout le texte reste lisible même sur une petite fenêtre
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(0, 0, 0, 24) };
+        scroll.HandleCreated += (_, _) => Theme.SetWindowTheme(scroll.Handle, "DarkMode_Explorer", null);
+        scroll.Controls.Add(flow);
+        return Stack(Heading("Réglages"), scroll);
     }
 
     // ---------- Partie en cours ----------
