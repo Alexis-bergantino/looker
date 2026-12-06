@@ -28,6 +28,8 @@ static class Program
             {
                 if (mode == "uninstall") Installer.Uninstall(false, _ => { });
                 else Installer.Install(true, _ => { });
+                if (args.Any(a => a.Equals("/relaunch", StringComparison.OrdinalIgnoreCase)) && File.Exists(Installer.Exe))
+                    Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true });
                 return 0;
             }
             catch { return 1; }

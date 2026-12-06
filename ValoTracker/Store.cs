@@ -233,6 +233,8 @@ public sealed class Config
     public bool ShowSplash { get; set; } = true;
     /// <summary>Afficher un récap quand Valorant se ferme.</summary>
     public bool SessionRecap { get; set; } = true;
+    /// <summary>Dernière vérification de mise à jour sur GitHub.</summary>
+    public DateTime LastUpdateCheck { get; set; }
     /// <summary>Looker démarre discrètement avec Windows et s'ouvre tout seul quand Valorant se lance.</summary>
     public bool OpenWithValorant { get; set; }
 }

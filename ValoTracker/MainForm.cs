@@ -56,6 +56,41 @@ public sealed class MainForm : Form
     readonly CardList _people = new(("Joueur", 240), ("Parties", 80), ("Avec moi", 120), ("Contre moi", 120), ("Win rate", 110), ("K/D", 80), ("ACS", 80), ("HS %", 70));
 
     bool _quitting;
+    readonly Label _updateLabel = new() { AutoSize = true, ForeColor = Theme.Muted, Font = Theme.Body };
+    readonly VButton _updateBtn = new("Rechercher une mise à jour");
+    readonly VButton _releasesBtn = new("Ouvrir la page GitHub");
+    Updater.Result _update;
+
+    async Task UpdateClickAsync()
+    {
+        _updateBtn.Enabled = false;
+        try
+        {
+            if (_update?.State == Updater.State.Available)
+            {
+                await Updater.DownloadAndInstallAsync(_update, s => _updateLabel.Text = s);
+                _quitting = true;      // l'installateur prend le relais et relancera Looker
+                Close();
+                return;
+            }
+            _updateLabel.Text = "Vérification sur GitHub…";
+            ShowUpdate(await Updater.CheckAsync());
+        }
+        catch (Exception ex) { _updateLabel.Text = "Mise à jour impossible : " + ex.Message; }
+        finally { if (!IsDisposed) _updateBtn.Enabled = true; }
+    }
+
+    void ShowUpdate(Updater.Result r)
+    {
+        _update = r;
+        _t.Store.Config.LastUpdateCheck = DateTime.UtcNow;
+        _t.Store.SaveConfig();
+        _updateLabel.Text = r.Message;
+        _updateLabel.ForeColor = r.State == Updater.State.Available ? Theme.Win : r.State == Updater.State.UpToDate ? Theme.Text : Theme.Muted;
+        _updateBtn.Text = r.State == Updater.State.Available ? $"Installer la version {r.Latest}" : "Rechercher une mise à jour";
+        _updateBtn.Width = TextRenderer.MeasureText(_updateBtn.Text, _updateBtn.Font).Width + 36;
+        _releasesBtn.Visible = r.State is Updater.State.Private or Updater.State.Error;
+    }
     readonly Label _serverLabel = new() { AutoSize = true, ForeColor = Theme.Text, Font = Theme.BodyBold };
     public bool SplashEnabled => _t.Store.Config.ShowSplash;
 
@@ -127,6 +162,18 @@ public sealed class MainForm : Form
         base.OnShown(e);
         // Une fois l'interface affichée, on rend au système la mémoire du démarrage.
         BeginInvoke(new Action(Theme.TrimMemory));
+        if (!TestMode && (DateTime.UtcNow - _t.Store.Config.LastUpdateCheck).TotalHours >= 24)
+            BeginInvoke(new Action(async () =>
+            {
+                var r = await Updater.CheckAsync();
+                if (IsDisposed) return;
+                ShowUpdate(r);
+                if (r.State == Updater.State.Available)
+                {
+                    _status.Text = $"Nouvelle version {r.Latest} disponible : Réglages > Installer la version {r.Latest}.";
+                    _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible (Réglages).", ToolTipIcon.None);
+                }
+            }));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-sheet") && _t.Me != null)
             BeginInvoke(new Action(() => OpenSheet(_t.Me, "Moi")));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-finished") && MyMatches().FirstOrDefault() is { } lastM)
@@ -338,6 +385,18 @@ public sealed class MainForm : Form
         var splash = new Toggle { Text = "Jouer l'animation d'ouverture", AutoSize = true, Initial = cfg.ShowSplash, Margin = new Padding(0, 10, 0, 0) };
         splash.CheckedChanged += (_, _) => { cfg.ShowSplash = splash.Checked; _t.Store.SaveConfig(); };
         flow.Controls.Add(splash);
+
+        flow.Controls.Add(new Label { Text = "MISES À JOUR", Font = Theme.Section, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 24, 0, 6) });
+        _updateLabel.Text = $"Version installée : {Updater.Current}";
+        flow.Controls.Add(_updateLabel);
+        var updRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 8, 0, 0) };
+        _updateBtn.Click += async (_, _) => await UpdateClickAsync();
+        _releasesBtn.Click += (_, _) => Updater.OpenReleasesPage();
+        _releasesBtn.Visible = false;
+        _releasesBtn.Margin = new Padding(10, 0, 0, 0);
+        updRow.Controls.Add(_updateBtn);
+        updRow.Controls.Add(_releasesBtn);
+        flow.Controls.Add(updRow);
 
         var quit = new VButton("Quitter Looker") { Margin = new Padding(0, 22, 0, 0) };
         quit.Click += (_, _) => { _quitting = true; Close(); };
