@@ -3,16 +3,17 @@
 namespace ValoTracker;
 
 /// <summary>
-/// Animation d'ouverture (~3,2 s, un clic la passe) :
-///  1. l'œil du logo s'ouvre,
-///  2. le viseur de l'iris se met à tourner de plus en plus vite,
-///  3. la caméra plonge dans la pupille (zoom + traînées de vitesse),
-///  4. dans le noir de la pupille, "LOOKER" apparaît, puis tout s'efface sur l'appli.
-/// L'œil est dessiné en vectoriel : il reste net même zoomé 60 fois. Le minuteur s'arrête dès la fin.
+/// Animation d'ouverture (~3,8 s, un clic la passe) :
+///  1. le centre de l'œil (blanc + viseur) apparaît seul,
+///  2. les deux moitiés du contour rouge arrivent et s'emboîtent autour, avec un petit choc,
+///  3. le viseur se met à tourner de plus en plus vite,
+///  4. la caméra plonge dans la pupille (zoom + traînées de vitesse),
+///  5. dans le noir de la pupille, "LOOKER" apparaît, puis tout s'efface sur l'appli.
+/// L'œil est dessiné en vectoriel : il reste net même zoomé 70 fois. Le minuteur s'arrête dès la fin.
 /// </summary>
 public sealed class Splash : Form
 {
-    const double Duration = 3.2;
+    const double Duration = 3.8;
     readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
     readonly DateTime _start = DateTime.UtcNow;
     static readonly Font Word = new(Theme.Title.FontFamily, 36f, FontStyle.Bold);
@@ -52,6 +53,7 @@ public sealed class Splash : Form
     static double Clamp01(double x) => Math.Clamp(x, 0, 1);
     static double EaseOut(double x) => 1 - Math.Pow(1 - Clamp01(x), 3);
     static double EaseIn(double x) => Math.Pow(Clamp01(x), 3);
+    static double EaseOutBack(double x) { x = Clamp01(x); const double c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.Pow(x - 1, 3) + c1 * Math.Pow(x - 1, 2); }
     static double EaseInOut(double x) { x = Clamp01(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.Pow(-2 * x + 2, 3) / 2; }
 
     static Color Lerp(Color a, Color b, double k) => Color.FromArgb(
@@ -66,23 +68,27 @@ public sealed class Splash : Form
         var t = T;
         float cx = Width / 2f, cy = Height / 2f;
 
-        // 1. ouverture de l'œil
-        double open = EaseOut(t / 0.45);
-        // 2. rotation de l'iris : démarre doucement puis s'emballe
-        double spin = 40 * t + 900 * EaseIn((t - 0.3) / 1.6);
-        // 3. plongée dans la pupille
-        double dive = EaseInOut((t - 1.35) / 1.15);
+        // 1. le centre de l'œil apparaît (petit rebond)
+        double appear = EaseOutBack(t / 0.35);
+        // 2. les deux moitiés du contour arrivent et s'emboîtent (le haut d'abord, le bas juste après)
+        double top = EaseOutBack((t - 0.30) / 0.55), bottom = EaseOutBack((t - 0.42) / 0.55);
+        double impact = Clamp01((t - 0.97) / 0.4);          // onde de choc à l'emboîtement
+        float bump = (float)(1 + 0.05 * Math.Sin(Math.PI * impact));
+        // 3. rotation du viseur : démarre au choc puis s'emballe
+        double spin = t < 0.97 ? 0 : 60 * (t - 0.97) + 900 * EaseIn((t - 1.2) / 1.6);
+        // 4. plongée dans la pupille
+        double dive = EaseInOut((t - 1.95) / 1.15);
         float scale = (float)Math.Pow(70, dive);
 
         if (dive < 1)
         {
-            DrawEye(g, cx, cy, scale * _k, (float)open, (float)spin);
+            DrawEye(g, cx, cy, scale * bump * _k, (float)appear, (float)top, (float)bottom, (float)spin, (float)impact);
             if (dive > 0) DrawSpeedLines(g, cx, cy, dive, spin);
         }
         else g.Clear(Pupil);
 
         // 4. le mot apparaît dans le noir de la pupille
-        double word = Clamp01((t - 2.35) / 0.35);
+        double word = Clamp01((t - 2.95) / 0.35);
         if (word > 0)
         {
             var ws = TextRenderer.MeasureText("LOOKER", Word);
@@ -93,41 +99,43 @@ public sealed class Splash : Form
         }
     }
 
-    /// <summary>Dessine l'œil du logo (version vectorielle) centré en (cx, cy).</summary>
-    static void DrawEye(Graphics g, float cx, float cy, float s, float open, float spinDeg)
+    /// <summary>Dessine l'œil du logo (version vectorielle) centré en (cx, cy).
+    /// appear : apparition du centre ; top / bottom : arrivée des deux moitiés du contour ; impact : onde de choc.</summary>
+    static void DrawEye(Graphics g, float cx, float cy, float s, float appear, float top, float bottom, float spinDeg, float impact)
     {
         // Mesures relevées sur le logo 1024 px (u = taille d'un pixel du logo). Contour : 794 × 335.
         float u = s * 340f / 794f;
-        float w = 794 * u, h = 335 * u;
-        // L'œil garde toujours ses proportions : il s'ouvre comme des paupières (découpe qui s'agrandit), sans être écrasé
-        var lids = g.Save();
-        if (open < 1)
-        {
-            using var band = new GraphicsPath();
-            float bh = h * 1.5f * Math.Max(0.02f, open);
-            band.AddEllipse(cx - w * 0.6f, cy - bh / 2, w * 1.2f, bh);
-            g.SetClip(band);
-        }
         using var red = new SolidBrush(Theme.Red);
-        using var dark = new SolidBrush(Theme.Bg);
         using var white = new SolidBrush(Theme.Text);
 
-        // Contour rouge en amande, avec ses quatre pointes
-        using (var outer = Almond(cx, cy, w, h)) g.FillPath(red, outer);
-        foreach (var sp in Spikes)
-            g.FillPolygon(red, Array.ConvertAll(sp, p => new PointF(cx + p.X * u, cy + p.Y * u)));
+        // Contour rouge : deux moitiés qui arrivent en biais (haut depuis le haut-gauche, bas depuis le bas-droite)
+        if (top > 0) DrawHalf(g, red, cx, cy, u, true, top);
+        if (bottom > 0) DrawHalf(g, red, cx, cy, u, false, bottom);
+
+        // Onde de choc quand les moitiés s'emboîtent
+        if (impact > 0 && impact < 1)
+        {
+            float k = 1 + 0.35f * (float)EaseOut(impact);
+            using var wave = new Pen(Color.FromArgb((int)(150 * (1 - impact)), Theme.Red), Math.Max(1f, 10 * u * (1 - impact)));
+            using var shape = Almond(cx, cy, 794 * u * k, 335 * u * k);
+            g.DrawPath(wave, shape);
+        }
+
+        if (appear <= 0) return;
+        var saved = g.Save();
+        // le centre grossit depuis le milieu
+        g.TranslateTransform(cx, cy); g.ScaleTransform(appear, appear); g.TranslateTransform(-cx, -cy);
         using var inner = Almond(cx, cy, 670 * u, 262 * u);
-        g.FillPath(dark, inner);
         using (var sclera = Almond(cx, cy, 610 * u, 215 * u)) g.FillPath(white, sclera);
 
         // Iris : anneaux rouge et blanc, viseur qui tourne, point rouge
-        var saved = g.Save();
         g.SetClip(inner, CombineMode.Intersect);
-        Disc(g, dark, cx, cy, 188 * u);
+        using (var dark = new SolidBrush(Theme.Bg)) Disc(g, dark, cx, cy, 188 * u);
         Disc(g, red, cx, cy, 158 * u);
         Disc(g, white, cx, cy, 125 * u);
-        Disc(g, dark, cx, cy, 100 * u);
+        using (var dark = new SolidBrush(Theme.Bg)) Disc(g, dark, cx, cy, 100 * u);
 
+        var arms = g.Save();
         g.TranslateTransform(cx, cy);
         g.RotateTransform(spinDeg);
         for (int k = 0; k < 4; k++)
@@ -135,12 +143,31 @@ public sealed class Splash : Form
             g.FillRectangle(white, 60 * u, -12 * u, 108 * u, 24 * u);
             g.RotateTransform(90);
         }
-        g.ResetTransform();
+        g.Restore(arms);
 
         Disc(g, red, cx, cy, 24 * u);
         using (var p = new SolidBrush(Pupil)) Disc(g, p, cx, cy, 13 * u); // pupille : la caméra plonge dedans
         g.Restore(saved);
-        g.Restore(lids);
+    }
+
+    /// <summary>Une moitié du contour rouge (anneau en amande + ses deux pointes), décalée tant que k &lt; 1.</summary>
+    static void DrawHalf(Graphics g, Brush red, float cx, float cy, float u, bool upper, float k)
+    {
+        float far = 1 - k, sign = upper ? -1 : 1;
+        var st = g.Save();
+        g.TranslateTransform(cx + sign * 230 * u * far, cy + sign * 380 * u * far);
+        g.RotateTransform(-18 * far);
+        g.TranslateTransform(-cx, -cy);
+        g.SetClip(new RectangleF(cx - 600 * u, upper ? cy - 400 * u : cy, 1200 * u, 400 * u), CombineMode.Intersect);
+        using (var ring = Almond(cx, cy, 794 * u, 335 * u))
+        {
+            using var hole = Almond(cx, cy, 670 * u, 262 * u);
+            ring.AddPath(hole, false);          // FillMode.Alternate : l'amande intérieure fait un trou
+            g.FillPath(red, ring);
+        }
+        for (int i = upper ? 0 : 2, n = i + 2; i < n; i++)
+            g.FillPolygon(red, Array.ConvertAll(Spikes[i], p => new PointF(cx + p.X * u, cy + p.Y * u)));
+        g.Restore(st);
     }
 
     /// <summary>Pointes du contour (coordonnées en pixels du logo, depuis le centre).</summary>
