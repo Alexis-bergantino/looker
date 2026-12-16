@@ -5,7 +5,7 @@ namespace ValoTracker;
 /// <summary>
 /// Animation d'ouverture (~3,2 s, un clic la passe) :
 ///  1. l'œil du logo s'ouvre,
-///  2. l'iris (la boussole) se met à tourner de plus en plus vite,
+///  2. le viseur de l'iris se met à tourner de plus en plus vite,
 ///  3. la caméra plonge dans la pupille (zoom + traînées de vitesse),
 ///  4. dans le noir de la pupille, "LOOKER" apparaît, puis tout s'efface sur l'appli.
 /// L'œil est dessiné en vectoriel : il reste net même zoomé 60 fois. Le minuteur s'arrête dès la fin.
@@ -96,9 +96,10 @@ public sealed class Splash : Form
     /// <summary>Dessine l'œil du logo (version vectorielle) centré en (cx, cy).</summary>
     static void DrawEye(Graphics g, float cx, float cy, float s, float open, float spinDeg)
     {
+        // Mesures relevées sur le logo 1024 px (u = taille d'un pixel du logo). Contour : 794 × 335.
+        float u = s * 340f / 794f;
+        float w = 794 * u, h = 335 * u;
         // L'œil garde toujours ses proportions : il s'ouvre comme des paupières (découpe qui s'agrandit), sans être écrasé
-        // h = paramètre des courbes : la hauteur réelle de l'amande vaut ~1,43 × h (ratio du logo ≈ 1,7)
-        float w = 340 * s, h = 140 * s;
         var lids = g.Save();
         if (open < 1)
         {
@@ -107,42 +108,51 @@ public sealed class Splash : Form
             band.AddEllipse(cx - w * 0.6f, cy - bh / 2, w * 1.2f, bh);
             g.SetClip(band);
         }
-        using var outer = Almond(cx, cy, w, h);
-        using var inner = Almond(cx, cy, w * 0.84f, h * 0.66f);
+        using var red = new SolidBrush(Theme.Red);
+        using var dark = new SolidBrush(Theme.Bg);
+        using var white = new SolidBrush(Theme.Text);
 
-        using (var red = new SolidBrush(Theme.Red)) g.FillPath(red, outer);
-        using (var dark = new SolidBrush(Theme.Bg)) g.FillPath(dark, inner);
+        // Contour rouge en amande, avec ses quatre pointes
+        using (var outer = Almond(cx, cy, w, h)) g.FillPath(red, outer);
+        foreach (var sp in Spikes)
+            g.FillPolygon(red, Array.ConvertAll(sp, p => new PointF(cx + p.X * u, cy + p.Y * u)));
+        using var inner = Almond(cx, cy, 670 * u, 262 * u);
+        g.FillPath(dark, inner);
+        using (var sclera = Almond(cx, cy, 610 * u, 215 * u)) g.FillPath(white, sclera);
 
-        // L'iris tourne, découpé par la forme de l'œil
+        // Iris : anneaux rouge et blanc, viseur qui tourne, point rouge
         var saved = g.Save();
-        g.SetClip(inner);
-        float R = 58 * s;
-        using (var red = new SolidBrush(Theme.Red)) g.FillEllipse(red, cx - R, cy - R, 2 * R, 2 * R);
-        using (var ring = new Pen(Theme.Bg, R * 0.10f)) g.DrawEllipse(ring, cx - R * 0.72f, cy - R * 0.72f, R * 1.44f, R * 1.44f);
+        g.SetClip(inner, CombineMode.Intersect);
+        Disc(g, dark, cx, cy, 188 * u);
+        Disc(g, red, cx, cy, 158 * u);
+        Disc(g, white, cx, cy, 125 * u);
+        Disc(g, dark, cx, cy, 100 * u);
 
         g.TranslateTransform(cx, cy);
         g.RotateTransform(spinDeg);
-        using (var star = Star(R))
+        for (int k = 0; k < 4; k++)
         {
-            using var red = new SolidBrush(Theme.Red);
-            using var edge = new Pen(Theme.Bg, Math.Max(1f, R * 0.05f)) { LineJoin = LineJoin.Miter };
-            g.FillPath(red, star);
-            g.DrawPath(edge, star);
+            g.FillRectangle(white, 60 * u, -12 * u, 108 * u, 24 * u);
+            g.RotateTransform(90);
         }
-        // petits crans sur l'anneau, pour bien voir la rotation
-        using (var notch = new Pen(Theme.Bg, Math.Max(1f, R * 0.06f)))
-            for (int k = 0; k < 12; k++)
-            {
-                double a = k * Math.PI / 6;
-                g.DrawLine(notch, (float)(Math.Cos(a) * R * 0.8), (float)(Math.Sin(a) * R * 0.8), (float)(Math.Cos(a) * R * 0.95), (float)(Math.Sin(a) * R * 0.95));
-            }
         g.ResetTransform();
 
-        float pr = R * 0.13f;
-        using (var p = new SolidBrush(Pupil)) g.FillEllipse(p, cx - pr, cy - pr, 2 * pr, 2 * pr);
+        Disc(g, red, cx, cy, 24 * u);
+        using (var p = new SolidBrush(Pupil)) Disc(g, p, cx, cy, 13 * u); // pupille : la caméra plonge dedans
         g.Restore(saved);
         g.Restore(lids);
     }
+
+    /// <summary>Pointes du contour (coordonnées en pixels du logo, depuis le centre).</summary>
+    static readonly PointF[][] Spikes =
+    {
+        new PointF[] { new(-320, -205), new(-300, -140), new(-215, -185) },
+        new PointF[] { new(200, -280), new(130, -215), new(40, -238) },
+        new PointF[] { new(320, 205), new(300, 140), new(215, 185) },
+        new PointF[] { new(-200, 280), new(-130, 215), new(-40, 238) },
+    };
+
+    static void Disc(Graphics g, Brush b, float cx, float cy, float r) => g.FillEllipse(b, cx - r, cy - r, 2 * r, 2 * r);
 
     /// <summary>Forme d'œil en amande (deux courbes de Bézier).</summary>
     static GraphicsPath Almond(float cx, float cy, float w, float h)
@@ -152,23 +162,6 @@ public sealed class Splash : Form
         p.AddBezier(l, cy, cx - w * 0.22f, cy - h * 0.95f, cx + w * 0.22f, cy - h * 0.95f, r, cy);
         p.AddBezier(r, cy, cx + w * 0.22f, cy + h * 0.95f, cx - w * 0.22f, cy + h * 0.95f, l, cy);
         p.CloseFigure();
-        return p;
-    }
-
-    /// <summary>Étoile de boussole à 8 branches (4 longues, 4 courtes), centrée sur l'origine.</summary>
-    static GraphicsPath Star(float R)
-    {
-        var pts = new List<PointF>();
-        for (int k = 0; k < 8; k++)
-        {
-            double a = -Math.PI / 2 + k * Math.PI / 4;
-            float len = k % 2 == 0 ? R * 1.55f : R * 0.92f;
-            pts.Add(new PointF((float)(Math.Cos(a) * len), (float)(Math.Sin(a) * len)));
-            double b = a + Math.PI / 8;
-            pts.Add(new PointF((float)(Math.Cos(b) * R * 0.30f), (float)(Math.Sin(b) * R * 0.30f)));
-        }
-        var p = new GraphicsPath();
-        p.AddPolygon(pts.ToArray());
         return p;
     }
 

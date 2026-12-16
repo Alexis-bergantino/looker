@@ -26,22 +26,18 @@ static class UI
     public static double EaseOut(double x) => 1 - Math.Pow(1 - Math.Clamp(x, 0, 1), 3);
     public static void Smooth(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; }
 
-    /// <summary>Boussole de l'œil Looker (tourne pendant l'installation).</summary>
-    public static void Compass(Graphics g, float cx, float cy, float R, float angle, Color c)
+    /// <summary>Viseur de l'œil Looker (tourne pendant l'installation). R = longueur des branches.</summary>
+    public static void Crosshair(Graphics g, float cx, float cy, float R, float angle, Color c)
     {
+        float v = R / 168f; // mesures du logo 1024 px
         var state = g.Save();
-        g.TranslateTransform(cx, cy); g.RotateTransform(angle);
-        var pts = new List<PointF>();
-        for (int k = 0; k < 8; k++)
-        {
-            double a = -Math.PI / 2 + k * Math.PI / 4, len = k % 2 == 0 ? R : R * 0.6;
-            pts.Add(new PointF((float)(Math.Cos(a) * len), (float)(Math.Sin(a) * len)));
-            double b = a + Math.PI / 8;
-            pts.Add(new PointF((float)(Math.Cos(b) * R * 0.2), (float)(Math.Sin(b) * R * 0.2)));
-        }
-        using (var br = new SolidBrush(c)) g.FillPolygon(br, pts.ToArray());
-        using (var pen = new Pen(c, R * 0.08f)) g.DrawEllipse(pen, -R * 0.72f, -R * 0.72f, R * 1.44f, R * 1.44f);
-        using (var dot = new SolidBrush(Bg)) g.FillEllipse(dot, -R * 0.1f, -R * 0.1f, R * 0.2f, R * 0.2f);
+        g.TranslateTransform(cx, cy);
+        using (var ring = new Pen(c, 33 * v)) g.DrawEllipse(ring, -141.5f * v, -141.5f * v, 283 * v, 283 * v);
+        using (var ring = new Pen(Text, 25 * v)) g.DrawEllipse(ring, -112.5f * v, -112.5f * v, 225 * v, 225 * v);
+        g.RotateTransform(angle);
+        using (var arm = new SolidBrush(Text))
+            for (int k = 0; k < 4; k++) { g.FillRectangle(arm, 60 * v, -12 * v, 108 * v, 24 * v); g.RotateTransform(90); }
+        using (var dot = new SolidBrush(c)) g.FillEllipse(dot, -24 * v, -24 * v, 48 * v, 48 * v);
         g.Restore(state);
     }
 }
@@ -426,10 +422,10 @@ sealed class Wizard : Form
         {
             Title(g, uninstall ? "Désinstallation…" : "Installation…", age);
             float cx = 70, cy = 160;
-            // boussole qui tourne (comme l'œil de Looker)
+            // viseur qui tourne (comme l'œil de Looker)
             float speed = _working ? 260 : 40;
             using (var halo = new SolidBrush(Color.FromArgb(30, UI.Red))) g.FillEllipse(halo, cx - 52, cy - 52, 104, 104);
-            UI.Compass(g, cx, cy, 40, (float)(T * speed % 360), UI.Red);
+            UI.Crosshair(g, cx, cy, 40, (float)(T * speed % 360), UI.Red);
             TextRenderer.DrawText(g, _progressText, UI.Bold, new Point(140, 130), UI.Text);
             TextRenderer.DrawText(g, $"{_shownProgress * 100:0} %", UI.H2, new Point(140, 156), UI.Muted);
             var bar = new RectangleF(0, 240, 480, 10);
