@@ -423,17 +423,76 @@ public sealed class CardList : Panel
 
 // ================== Navigation, tuiles, boutons ==================
 
-/// <summary>Onglet en forme de pilule.</summary>
+/// <summary>
+/// Pastille rouge commune aux onglets : elle glisse d'un onglet à l'autre (~220 ms, ease-out,
+/// position et largeur interpolées). Le minuteur ne tourne que pendant le glissement.
+/// </summary>
+public sealed class NavGroup
+{
+    public const int Gap = 4;                    // espace entre deux pastilles (dessiné par les onglets eux-mêmes)
+    const double Duration = 0.22;
+    readonly List<NavButton> _buttons = new();
+    readonly System.Windows.Forms.Timer _timer = new() { Interval = 15 };
+    readonly System.Diagnostics.Stopwatch _clock = new();
+    NavButton _target;
+    RectangleF _from;
+    /// <summary>Test : fige l'avancement du glissement (0 à 1).</summary>
+    public double? FixedProgress;
+
+    public NavGroup() { _timer.Tick += (_, _) => { if (Progress >= 1) _timer.Stop(); Repaint(); }; }
+
+    public void Add(NavButton b) { _buttons.Add(b); b.Group = this; }
+    public NavButton Target => _target;
+
+    double Progress => FixedProgress ?? (_clock.IsRunning ? Math.Min(1, _clock.Elapsed.TotalSeconds / Duration) : 1);
+
+    static RectangleF PillOf(NavButton b) => new(b.Left + 2, 13, b.Width - Gap - 4, 34);
+
+    /// <summary>Pastille actuelle, en coordonnées du conteneur des onglets.</summary>
+    public RectangleF? Current
+    {
+        get
+        {
+            if (_target == null) return null;
+            var to = PillOf(_target);
+            double p = Progress;
+            if (p >= 1) return to;
+            float k = (float)(1 - Math.Pow(1 - p, 3));   // ease-out
+            return new RectangleF(_from.X + (to.X - _from.X) * k, to.Y, _from.Width + (to.Width - _from.Width) * k, to.Height);
+        }
+    }
+
+    public void Select(NavButton b, bool animate = true)
+    {
+        if (b == _target) return;
+        if (animate && _target != null && _target.IsHandleCreated)
+        {
+            _from = Current ?? PillOf(_target);
+            _clock.Restart();
+            _timer.Start();
+        }
+        else _clock.Reset();
+        _target = b;
+        Repaint();
+    }
+
+    public void Repaint() { foreach (var b in _buttons) b.Invalidate(); }
+}
+
+/// <summary>Onglet en forme de pilule (la pastille active est dessinée par son NavGroup).</summary>
 public sealed class NavButton : Control
 {
-    bool _active, _hover;
-    public bool Active { get => _active; set { _active = value; Invalidate(); } }
+    bool _hover;
+    public NavGroup Group;
+    public bool Active => Group?.Target == this;
 
     public NavButton(string text)
     {
         Text = text; Font = Theme.Nav; Cursor = Cursors.Hand;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-        Size = new Size(TextRenderer.MeasureText(Text, Font).Width + 30, 60);
+        // les onglets se touchent : l'écart entre pastilles est inclus dans la largeur, pour que la pastille glisse sans trou
+        Size = new Size(TextRenderer.MeasureText(Text, Font).Width + 30 + NavGroup.Gap, 60);
+        Margin = Padding.Empty;
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); }
@@ -442,13 +501,21 @@ public sealed class NavButton : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        g.SetClip(ClientRectangle);               // la pastille ne déborde jamais sur l'onglet voisin
         g.Clear(Theme.Bg);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var pill = new RectangleF(2, 13, Width - 4, 34);
-        if (_active) Theme.FillRound(g, Theme.Red, pill, 17);
-        else if (_hover) Theme.FillRound(g, Theme.Surface, pill, 17);
-        var c = _active ? Color.White : _hover ? Theme.Text : Theme.Muted;
-        TextRenderer.DrawText(g, Text, Font, Rectangle.Round(pill), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var own = new RectangleF(2, 13, Width - NavGroup.Gap - 4, 34);
+        if (_hover && !Active) Theme.FillRound(g, Theme.Surface, own, 17);
+        float cover = 0;
+        if (Group?.Current is RectangleF cur)
+        {
+            var local = new RectangleF(cur.X - Left, cur.Y, cur.Width, cur.Height);
+            Theme.FillRound(g, Theme.Red, local, 17);
+            cover = Math.Clamp((Math.Min(local.Right, own.Right) - Math.Max(local.Left, own.Left)) / own.Width, 0, 1);
+        }
+        var baseColor = _hover ? Theme.Text : Theme.Muted;
+        var c = Color.FromArgb((int)(baseColor.R + (255 - baseColor.R) * cover), (int)(baseColor.G + (255 - baseColor.G) * cover), (int)(baseColor.B + (255 - baseColor.B) * cover));
+        TextRenderer.DrawText(g, Text, Font, Rectangle.Round(own), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
 

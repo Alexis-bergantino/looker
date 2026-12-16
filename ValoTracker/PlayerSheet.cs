@@ -75,16 +75,16 @@ public sealed class PlayerSheet : Form
             Fill();
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (!IsDisposed) _hint.Text = "Impossible de tout charger : " + ex.Message; }
+        catch (Exception ex) { if (!IsDisposed) { _hint.Text = "Impossible de tout charger : " + ex.Message; _hint.Visible = true; } }
     }
 
     void Fill()
     {
         var games = _t.Store.RecentGames(_puuid, Depth);
         var stats = games.Where(g => g.HasStats).ToList();
-        _hint.Text = games.Count == 0
-            ? (_t.Api.Connected ? "Aucune partie classique récente trouvée." : "Aucune partie connue. Lance Valorant pour charger sa fiche.")
-            : $"Ses {games.Count} dernières parties classiques (Compétition, Non classé, Vélocité, Premier).";
+        // Ligne d'état seulement s'il y a quelque chose à signaler (pas de texte explicatif une fois chargé)
+        _hint.Text = _t.Api.Connected ? "Aucune partie classique récente trouvée." : "Aucune partie connue. Lance Valorant pour charger sa fiche.";
+        _hint.Visible = games.Count == 0;
         if (_tRank.Value == "–") _tRank.Set("–", _t.Api.Connected ? "" : "Valorant fermé");
 
         int w = games.Count(g => g.Won);

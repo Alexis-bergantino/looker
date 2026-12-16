@@ -24,6 +24,7 @@ public sealed class MainForm : Form
 
     readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(26, 8, 26, 4) };
     readonly FlowLayoutPanel _nav = new();
+    readonly NavGroup _navGroup = new();
     readonly List<(NavButton btn, Control page)> _pages = new();
 
     // Partie en cours
@@ -186,6 +187,23 @@ public sealed class MainForm : Form
                     else _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible : ouvre Looker > Réglages > Installer.", ToolTipIcon.None);
                 }
             }));
+        // Test : images figées du glissement de la pastille (Partie en cours -> Historique)
+        var navDir = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--render-nav="))?[13..];
+        if (TestMode && navDir != null)
+            BeginInvoke(new Action(() =>
+            {
+                ShowPage(0);
+                _navGroup.FixedProgress = null;
+                ShowPage(4);
+                foreach (var p in new[] { 0.0, 0.15, 0.3, 0.5, 0.75, 1.0 })
+                {
+                    _navGroup.FixedProgress = p;
+                    using var bmp = new Bitmap(_nav.Width, _nav.Height);
+                    _nav.DrawToBitmap(bmp, new Rectangle(0, 0, _nav.Width, _nav.Height));
+                    bmp.Save(Path.Combine(navDir, $"nav_{p:0.00}.png"));
+                }
+                _quitting = true; Close();
+            }));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-sheet") && _t.Me != null)
             BeginInvoke(new Action(() => OpenSheet(_t.Me, "Moi")));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-finished") && (MyMatches().FirstOrDefault(m => m.Players.Count >= 10) ?? MyMatches().FirstOrDefault()) is { } lastM)
@@ -261,7 +279,8 @@ public sealed class MainForm : Form
 
     void AddPage(string title, Control page)
     {
-        var btn = new NavButton(title) { Margin = new Padding(0, 0, 4, 0) };
+        var btn = new NavButton(title);
+        _navGroup.Add(btn);
         int index = _pages.Count;
         btn.Click += (_, _) => ShowPage(index);
         _nav.Controls.Add(btn);
@@ -272,9 +291,9 @@ public sealed class MainForm : Form
 
     void ShowPage(int index)
     {
+        _navGroup.Select(_pages[index].btn);
         for (int i = 0; i < _pages.Count; i++)
         {
-            _pages[i].btn.Active = i == index;
             _pages[i].page.Visible = i == index;
         }
     }
@@ -312,7 +331,7 @@ public sealed class MainForm : Form
     {
         _live.RowActivated += r => { if (r.Tag is LivePlayer p && (p.IsMe || !p.Incognito)) OpenSheet(p.Puuid, p.Name); };
         _finished.RowActivated += r => { if (r.Tag is ValueTuple<string, string> t) OpenSheet(t.Item1, t.Item2); };
-        return Stack(_liveTitle, _liveHint, Spacer(4), _finished, _live);
+        return Stack(_liveTitle, Spacer(6), _finished, _live);
     }
 
     void OpenSheet(string puuid, string name)
@@ -328,7 +347,7 @@ public sealed class MainForm : Form
         var tiles = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
         tiles.Controls.AddRange(new Control[] { _tRank, _tWins, _tKd, _tKda, _tAcs, _tAdr, _tHs, _tAgent });
         _last10.RowActivated += r => { if (r.Tag is MatchRecord m) ShowScoreboard(m); };
-        return Stack(Heading("Mes 10 dernières parties"), Hint("Tous modes confondus. Clique sur une partie pour voir le tableau des scores."), tiles, Spacer(6), _last10);
+        return Stack(Heading("Mes 10 dernières parties"), Spacer(6), tiles, Spacer(6), _last10);
     }
 
     Control ProgressPage()
@@ -339,7 +358,7 @@ public sealed class MainForm : Form
         _chart.ResultOf = RankedResult;
         var chartBox = new Panel { BackColor = Theme.Bg, Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
         chartBox.Controls.Add(_chart);
-        return Stack(Heading("Progression du RR"), Hint("Tes parties classées, une par point. Passe la souris sur un point pour le détail."), tiles, chartBox);
+        return Stack(Heading("Progression du RR"), Spacer(6), tiles, chartBox);
     }
 
     Control MapsPage()
