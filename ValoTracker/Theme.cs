@@ -137,6 +137,7 @@ public sealed class CardRow
     public bool Strong;
     public object Tag;
     public string Section;             // si renseigné : ligne de titre de section
+    public string Banner;              // agent (uuid) : bannière à ses couleurs + portrait en fond de carte
     public CardRow(params Cell[] cells) { Cells = cells; }
     public static CardRow Heading(string text, Color accent) => new() { Section = text, Accent = accent };
 }
@@ -304,6 +305,7 @@ public sealed class CardList : Panel
             {
                 var card = new RectangleF(0, y, w - 1, RowHeight);
                 Theme.FillRound(g, i == _hover ? Theme.SurfaceHi : Theme.Surface, card, 12);
+                if (row.Banner != null) AgentBanners.Draw(g, row.Banner, card, 12);
                 if (row.Accent != Color.Empty) Theme.FillRound(g, row.Accent, new RectangleF(6, y + 12, 4, RowHeight - 24), 2);
 
                 for (int c = 0; c < row.Cells.Length && c < _cols.Length; c++)

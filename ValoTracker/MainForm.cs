@@ -143,6 +143,7 @@ public sealed class MainForm : Form
         _t.MatchFinished += m => Ui(() => ShowFinished(m));
         AgentIcons.Updated += () => Ui(RepaintIcons);
         WebImages.Updated += () => Ui(() => _live.Repaint());
+        AgentBanners.Updated += () => Ui(() => { _live.Repaint(); _finished.Repaint(); });
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
 
@@ -187,7 +188,7 @@ public sealed class MainForm : Form
             }));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-sheet") && _t.Me != null)
             BeginInvoke(new Action(() => OpenSheet(_t.Me, "Moi")));
-        if (TestMode && Environment.GetCommandLineArgs().Contains("--test-finished") && MyMatches().FirstOrDefault() is { } lastM)
+        if (TestMode && Environment.GetCommandLineArgs().Contains("--test-finished") && (MyMatches().FirstOrDefault(m => m.Players.Count >= 10) ?? MyMatches().FirstOrDefault()) is { } lastM)
             ShowFinished(lastM);
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-update"))
             BeginInvoke(new Action(async () =>
@@ -236,7 +237,7 @@ public sealed class MainForm : Form
 
     void RepaintIcons()
     {
-        _live.Repaint(); _last10.Repaint(); _matches.Repaint(); _tAgent.Invalidate();
+        _live.Repaint(); _finished.Repaint(); _last10.Repaint(); _matches.Repaint(); _tAgent.Invalidate();
         foreach (Form f in OwnedForms) f.Invalidate(true);
     }
 
@@ -482,7 +483,7 @@ public sealed class MainForm : Form
                     wr,
                     top3,
                     SkinsCell(p))
-                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.IsMe, Tag = p });
+                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.IsMe, Tag = p, Banner = p.AgentId });
                 if (p.Smurf && !hidden)
                 {
                     rows[^1].Cells[1].Badge2 = "SMURF ?";
@@ -526,7 +527,7 @@ public sealed class MainForm : Form
                 p.Adr.ToString("0"),
                 p.HsPct.ToString("0") + " %",
                 m.IsRanked ? RankCell(p.Tier, -1) : "–")
-            { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = (p.Puuid, name) });
+            { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = (p.Puuid, name), Banner = p.Agent });
         }
         _finished.SetRows(rows);
         _live.Visible = false; _finished.Visible = true;
