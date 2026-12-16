@@ -25,6 +25,7 @@ public sealed class MainForm : Form
     readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(26, 8, 26, 4) };
     readonly FlowLayoutPanel _nav = new();
     readonly NavGroup _navGroup = new();
+    readonly List<string> _warmup = new();
     readonly List<(NavButton btn, Control page)> _pages = new();
 
     // Partie en cours
@@ -179,6 +180,13 @@ public sealed class MainForm : Form
     }
 
 
+    /// <summary>Crée d'avance les fenêtres Windows d'un onglet caché (lire Handle suffit).</summary>
+    static void CreateHandles(Control c)
+    {
+        _ = c.Handle;
+        foreach (Control child in c.Controls) CreateHandles(child);
+    }
+
     /// <summary>Panneaux et textes au fond uni : transparents, pour laisser voir le décor de la fenêtre.</summary>
     static void MakeSeeThrough(Control parent)
     {
@@ -208,6 +216,43 @@ public sealed class MainForm : Form
                     if (Visible && !inGame) await OfferUpdateAsync();
                     else _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible : ouvre Looker > Réglages > Installer.", ToolTipIcon.None);
                 }
+            }));
+        // Préchauffage au repos : on prépare les onglets cachés un par un (fenêtres Windows, icônes d'agents),
+        // pour que la première ouverture de chaque onglet soit instantanée. Un seul passage, puis plus rien.
+        if (!Environment.GetCommandLineArgs().Contains("--no-warmup")) BeginInvoke(new Action(async () =>
+        {
+            AgentIcons.PreloadAsync();
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                await Task.Delay(40);
+                if (IsDisposed) return;
+                var pg = _pages[i].page;
+                if (pg.Visible) continue;
+                // affiché une fois sous l'onglet courant (donc invisible à l'écran) puis recaché :
+                // la mise en page et la création des contrôles sont faites ici, pas au premier clic
+                var swW = Stopwatch.StartNew();
+                CreateHandles(pg);
+                pg.SendToBack(); pg.Visible = true; pg.Visible = false;
+                _warmup.Add($"préchauffage onglet {i} : {swW.ElapsedMilliseconds} ms");
+            }
+            Theme.TrimMemory();   // rend au système la mémoire temporaire du préchauffage
+        }));
+        // Test : durée du premier affichage de chaque onglet (puis du deuxième), écrite dans un fichier
+        var timeFile = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--time-pages="))?[13..];
+        if (TestMode && timeFile != null)
+            BeginInvoke(new Action(async () =>
+            {
+                await Task.Delay(1500);
+                var lines = new List<string>();
+                for (int pass = 1; pass <= 2; pass++)
+                    for (int i = 0; i < _pages.Count; i++)
+                    {
+                        var sw = Stopwatch.StartNew();
+                        ShowPage(i); var tShow = sw.ElapsedMilliseconds; Update();
+                        lines.Add($"passe {pass} onglet {i} : {sw.ElapsedMilliseconds} ms (affichage {tShow} ms, dessin {sw.ElapsedMilliseconds - tShow} ms)");
+                    }
+                File.WriteAllLines(timeFile, lines.Concat(_warmup));
+                _quitting = true; Close();
             }));
         // Test : images figées du glissement de la pastille (Partie en cours -> Historique)
         var navDir = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--render-nav="))?[13..];

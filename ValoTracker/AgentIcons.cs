@@ -46,6 +46,25 @@ public static class AgentIcons
         return null;
     }
 
+    /// <summary>Charge en arrière-plan les icônes déjà sur disque (aucune lecture de fichier ensuite sur le thread de l'interface).</summary>
+    public static void PreloadAsync() => Task.Run(() =>
+    {
+        try
+        {
+            if (!Directory.Exists(Dir)) return;
+            foreach (var file in Directory.EnumerateFiles(Dir, "*.png"))
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                if (!Guid.TryParse(name, out var guid)) continue;      // ignore les portraits *_kf
+                var id = guid.ToString("D");
+                lock (Cache) if (Cache.ContainsKey(id)) continue;
+                var im = Load(file);
+                if (im != null) lock (Cache) Cache.TryAdd(id, im);
+            }
+        }
+        catch { }
+    });
+
     static Image Load(string file)
     {
         try
