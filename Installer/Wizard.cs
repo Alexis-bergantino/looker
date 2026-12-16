@@ -179,6 +179,7 @@ sealed class Wizard : Form
         var preview = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("/preview="))?[9..];
         if (preview == "options") { _steps = new[] { "Bienvenue", "Emplacement", "Installation", "Terminé" }; _step = 1; Show(OptionsPage()); }
         else if (preview == "done") { _steps = new[] { "Bienvenue", "Emplacement", "Installation", "Terminé" }; _step = 3; Show(DonePage(false)); }
+        else if (preview == "progress") { _steps = new[] { "Bienvenue", "Emplacement", "Installation", "Terminé" }; _step = 2; _progress = 0.45; _progressText = "Copie des fichiers…"; _working = true; Show(ProgressPage(false)); }
         else if (preview == "choice") { _steps = new[] { "Choix", "Opération", "Terminé" }; Show(ChoicePage()); }
         else if (mode == "uninstall") { _steps = new[] { "Confirmation", "Désinstallation", "Terminé" }; Show(UninstallPage()); }
         else if (_installed) { _steps = new[] { "Choix", "Opération", "Terminé" }; Show(ChoicePage()); }
@@ -413,12 +414,10 @@ sealed class Wizard : Form
         return Buttons(page, cancel, go);
     }
 
-    /// <summary>Lance l'opération en arrière-plan avec une page de progression animée.</summary>
-    void Run(bool uninstall, bool launchAfter)
+    /// <summary>Page de progression animée (viseur qui tourne + barre).</summary>
+    Panel ProgressPage(bool uninstall)
     {
-        _step = _steps.Length - 2;
-        _progress = _shownProgress = 0; _progressText = "Préparation…"; _working = true; _error = null;
-        var page = NewPage((g, age) =>
+        return NewPage((g, age) =>
         {
             Title(g, uninstall ? "Désinstallation…" : "Installation…", age);
             float cx = 70, cy = 160;
@@ -442,6 +441,14 @@ sealed class Wizard : Form
             }
             if (_error != null) TextRenderer.DrawText(g, _error, UI.Body, new Rectangle(0, 262, 480, 60), UI.Red, TextFormatFlags.WordBreak);
         });
+    }
+
+    /// <summary>Lance l'opération en arrière-plan avec une page de progression animée.</summary>
+    void Run(bool uninstall, bool launchAfter)
+    {
+        _step = _steps.Length - 2;
+        _progress = _shownProgress = 0; _progressText = "Préparation…"; _working = true; _error = null;
+        var page = ProgressPage(uninstall);
         Show(page);
 
         Task.Run(() =>
