@@ -102,7 +102,7 @@ public sealed class Splash : Form
 
     /// <summary>Dessine l'œil du logo (version vectorielle) centré en (cx, cy).
     /// appear : apparition du centre ; top / bottom : arrivée des deux moitiés du contour ; impact : onde de choc.</summary>
-    static void DrawEye(Graphics g, float cx, float cy, float s, float appear, float top, float bottom, float spinDeg, float impact)
+    internal static void DrawEye(Graphics g, float cx, float cy, float s, float appear, float top, float bottom, float spinDeg, float impact)
     {
         // Mesures relevées sur le logo 1024 px (u = taille d'un pixel du logo). Contour : 794 × 335.
         float u = s * 340f / 794f;

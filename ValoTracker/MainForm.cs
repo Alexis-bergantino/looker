@@ -124,6 +124,11 @@ public sealed class MainForm : Form
         AddPage("Historique", HistoryPage());
         AddPage("Joueurs", PeoplePage());
         AddPage("Réglages", SettingsPage());
+        // Décor de fond : les conteneurs unis deviennent transparents pour le laisser voir
+        Backdrop.Host = this;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        _live.Empty = "En attente d'une partie…";
+        MakeSeeThrough(this);
         var pageArg = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--page="));
         ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi < _pages.Count ? pi : 0);
 
@@ -166,6 +171,23 @@ public sealed class MainForm : Form
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitleBar(this); }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        var bmp = Backdrop.For(ClientSize);
+        if (bmp != null) e.Graphics.DrawImageUnscaled(bmp, 0, 0); else base.OnPaintBackground(e);
+    }
+
+
+    /// <summary>Panneaux et textes au fond uni : transparents, pour laisser voir le décor de la fenêtre.</summary>
+    static void MakeSeeThrough(Control parent)
+    {
+        foreach (Control c in parent.Controls)
+        {
+            if (c is Panel or Label && c is not CardList && c.BackColor == Theme.Bg) c.BackColor = Color.Transparent;
+            MakeSeeThrough(c);
+        }
+    }
 
     protected override void OnShown(EventArgs e)
     {
@@ -241,6 +263,7 @@ public sealed class MainForm : Form
     {
         base.OnResize(e);
         if (WindowState == FormWindowState.Minimized) Theme.TrimMemory();
+        else Invalidate(true);   // le décor de fond suit la taille de la fenêtre
     }
 
     public void ShowFromOtherInstance() => Ui(RestoreFromTray);

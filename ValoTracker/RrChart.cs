@@ -59,7 +59,7 @@ public sealed class RrChart : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Bg);
+        Backdrop.Fill(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         Theme.FillRound(g, Theme.Surface, new RectangleF(0, 0, Width - 1, Height - 1), 16);
 

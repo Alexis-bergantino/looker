@@ -277,15 +277,27 @@ public sealed class CardList : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Bg);
+        Backdrop.Fill(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         int w = ClientSize.Width;
         var xs = ColumnX(w);
         const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-        if (_rows.Count == 0 && Empty.Length > 0)
-            TextRenderer.DrawText(g, Empty, Theme.Body, new Rectangle(18, HeaderH + 10, w - 36, 40), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.WordBreak);
+        // Zone vide : grand œil en filigrane (+ le message s'il n'y a aucune ligne)
+        int used = HeaderH + _rows.Sum(r => r.Section != null ? SectionH : RowHeight + Gap) + AutoScrollPosition.Y;
+        int free = Height - Math.Max(used, HeaderH);
+        if ((_rows.Count == 0 && Empty.Length > 0) || free > 230)
+        {
+            int top = Math.Max(used, HeaderH);
+            bool msg = _rows.Count == 0 && Empty.Length > 0;
+            var eye = Watermark.Get(Math.Min(300, Math.Max(160, w / 4)));
+            int ey = top + Math.Max(10, (free - eye.Height - (msg ? 60 : 0)) / 2);
+            g.DrawImageUnscaled(eye, (w - eye.Width) / 2, ey);
+            if (msg)
+                TextRenderer.DrawText(g, Empty, Theme.Body, new Rectangle(40, ey + eye.Height + 14, w - 80, 44), Theme.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+        }
 
         int y = HeaderH + AutoScrollPosition.Y;
         for (int i = 0; i < _rows.Count; i++)
@@ -320,7 +332,7 @@ public sealed class CardList : Panel
         }
 
         // En-tête collé en haut
-        using (var hb = new SolidBrush(Theme.Bg)) g.FillRectangle(hb, 0, 0, w, HeaderH);
+        { var st = g.Save(); g.SetClip(new Rectangle(0, 0, w, HeaderH)); Backdrop.Fill(g, this); g.Restore(st); }
         for (int c = 0; c < _cols.Length; c++)
             TextRenderer.DrawText(g, _cols[c].label.ToUpperInvariant(), Theme.SmallBold, new Rectangle(xs[c], 0, xs[c + 1] - xs[c], HeaderH - 6), Theme.Muted, L);
     }
@@ -502,7 +514,7 @@ public sealed class NavButton : Control
     {
         var g = e.Graphics;
         g.SetClip(ClientRectangle);               // la pastille ne déborde jamais sur l'onglet voisin
-        g.Clear(Theme.Bg);
+        Backdrop.Fill(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var own = new RectangleF(2, 13, Width - NavGroup.Gap - 4, 34);
         if (_hover && !Active) Theme.FillRound(g, Theme.Surface, own, 17);
@@ -566,7 +578,7 @@ public sealed class Toggle : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Bg);
+        Backdrop.Fill(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var track = new RectangleF(1, (Height - 22) / 2f, 42, 22);
         var off = _hover ? Theme.SurfaceHi : Theme.Border;
@@ -627,7 +639,7 @@ public sealed class ChipBar : FlowLayoutPanel
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Theme.Bg);
+            Backdrop.Fill(g, this);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             if (_active) Theme.FillRound(g, Theme.Alpha(Theme.Red, 46), r, 15);
@@ -663,7 +675,7 @@ public sealed class StatTile : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Bg);
+        Backdrop.Fill(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         Theme.FillRound(g, Theme.Surface, new RectangleF(0, 0, Width - 1, Height - 1), 16);
@@ -700,7 +712,8 @@ public sealed class VButton : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        var pb = Parent?.BackColor ?? Theme.Bg;
+        if (pb.A < 255 || pb == Theme.Bg) Backdrop.Fill(g, this); else g.Clear(pb);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var c = !Enabled ? Theme.Border : Secondary ? (_hover ? Theme.Hover2 : Theme.Surface) : _hover ? Color.FromArgb(255, 100, 112) : Theme.Red;
         Theme.FillRound(g, c, new RectangleF(0, 0, Width - 1, Height - 1), 16);
@@ -743,5 +756,148 @@ public sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
         public override Color ImageMarginGradientBegin => Theme.Surface;
         public override Color ImageMarginGradientMiddle => Theme.Surface;
         public override Color ImageMarginGradientEnd => Theme.Surface;
+    }
+}
+
+
+/// <summary>
+/// Décor de fond de la fenêtre principale, dans l'esprit Valorant : léger dégradé, lueur rouge dans un coin,
+/// fines lignes diagonales, coins de viseur type HUD, grille de points et l'œil du logo en filigrane.
+/// Dessiné une seule fois par taille de fenêtre dans un bitmap, puis simplement recopié. Aucun minuteur.
+/// </summary>
+public static class Backdrop
+{
+    public static Form Host;
+    static Bitmap _bmp;
+
+    /// <summary>Peint le fond sous un contrôle : le décor si le contrôle est dans la fenêtre principale, sinon la couleur unie.</summary>
+    public static void Fill(Graphics g, Control c)
+    {
+        var f = Host;
+        if (f == null || f.IsDisposed || c.FindForm() != f || !c.IsHandleCreated) { g.Clear(Theme.Bg); return; }
+        var bmp = For(f.ClientSize);
+        if (bmp == null) { g.Clear(Theme.Bg); return; }
+        var o = f.PointToClient(c.PointToScreen(Point.Empty));
+        g.DrawImageUnscaled(bmp, -o.X, -o.Y);
+    }
+
+    public static Bitmap For(Size s)
+    {
+        if (s.Width <= 0 || s.Height <= 0) return null;
+        if (_bmp != null && _bmp.Size == s) return _bmp;
+        var old = _bmp;
+        _bmp = Render(s);
+        old?.Dispose();
+        return _bmp;
+    }
+
+    static Color Mix(Color a, Color b, float k) => Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
+
+    static Bitmap Render(Size s)
+    {
+        int w = s.Width, h = s.Height;
+        var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        // 1. dégradé : bleu nuit un peu plus clair en haut
+        using (var lg = new LinearGradientBrush(new Rectangle(0, 0, w, h + 1), Mix(Theme.Bg, Color.FromArgb(40, 62, 82), 0.45f), Theme.Bg, 90f))
+        {
+            lg.SetBlendTriangularShape(0f, 1f);
+            lg.Blend = new Blend { Positions = new[] { 0f, 0.55f, 1f }, Factors = new[] { 0f, 1f, 1f } };
+            g.FillRectangle(lg, 0, 0, w, h);
+        }
+
+        // 2. lueur rouge très douce en haut à droite
+        float gr = Math.Max(w, h) * 0.55f;
+        using (var path = new GraphicsPath())
+        {
+            path.AddEllipse(w - gr, -gr, gr * 2, gr * 2);
+            using var pg = new PathGradientBrush(path) { CenterColor = Color.FromArgb(34, Theme.Red), SurroundColors = new[] { Color.FromArgb(0, Theme.Red) } };
+            pg.Blend = new Blend { Positions = new[] { 0f, 0.5f, 1f }, Factors = new[] { 0f, 0.35f, 1f } };
+            g.FillPath(pg, path);
+        }
+
+        // 3. fines lignes diagonales en bas à gauche
+        using (var pen = new Pen(Color.FromArgb(14, 236, 232, 225), 1f))
+            for (int i = 0; i < 9; i++)
+            {
+                float x0 = -h * 0.2f + i * 26;
+                g.DrawLine(pen, x0, h, x0 + h * 0.55f, h * 0.45f);
+            }
+        using (var pen = new Pen(Color.FromArgb(22, Theme.Red), 2f))
+            g.DrawLine(pen, w * 0.08f, h, w * 0.08f + h * 0.30f, h * 0.70f);
+
+        // 4. grille de points en haut à droite, qui s'efface
+        for (int y = 14; y < 200; y += 18)
+            for (int x = w - 14; x > w - 300; x -= 18)
+            {
+                float fade = (1 - (y - 14) / 186f) * (1 - (w - 14 - x) / 286f);
+                if (fade <= 0.05f) continue;
+                using var b = new SolidBrush(Color.FromArgb((int)(26 * fade), 236, 232, 225));
+                g.FillEllipse(b, x - 1, y - 1, 2.2f, 2.2f);
+            }
+
+        // 5. coins de viseur type HUD
+        using (var pen = new Pen(Color.FromArgb(20, 236, 232, 225), 1.5f))
+        {
+            void Corners(float x, float y, float cw, float ch, float l)
+            {
+                g.DrawLines(pen, new[] { new PointF(x, y + l), new PointF(x, y), new PointF(x + l, y) });
+                g.DrawLines(pen, new[] { new PointF(x + cw - l, y), new PointF(x + cw, y), new PointF(x + cw, y + l) });
+                g.DrawLines(pen, new[] { new PointF(x, y + ch - l), new PointF(x, y + ch), new PointF(x + l, y + ch) });
+                g.DrawLines(pen, new[] { new PointF(x + cw - l, y + ch), new PointF(x + cw, y + ch), new PointF(x + cw, y + ch - l) });
+            }
+            Corners(10, 10, w - 20, h - 20, 22);
+        }
+        // chevrons discrets à mi-hauteur sur la droite
+        using (var pen = new Pen(Color.FromArgb(24, Theme.Red), 2f))
+            for (int i = 0; i < 3; i++)
+            {
+                float x = w - 30 - i * 11, y = h * 0.5f;
+                g.DrawLines(pen, new[] { new PointF(x, y - 7), new PointF(x - 6, y), new PointF(x, y + 7) });
+            }
+
+        // 6. l'œil du logo en grand filigrane en bas à droite (~4 %)
+        float eye = Math.Min(w * 0.42f, 520);
+        using (var layer = new Bitmap((int)(eye * 1.1f), (int)(eye * 0.62f), System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using (var lgx = Graphics.FromImage(layer))
+            {
+                lgx.SmoothingMode = SmoothingMode.AntiAlias;
+                Splash.DrawEye(lgx, layer.Width / 2f, layer.Height / 2f, eye / 340f, 1, 1, 1, 0, 0);   // échelle 1 = œil de 340 px
+            }
+            var cm = new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.035f };
+            using var ia = new System.Drawing.Imaging.ImageAttributes();
+            ia.SetColorMatrix(cm);
+            g.DrawImage(layer, new Rectangle((int)(w - layer.Width * 0.82f), (int)(h - layer.Height * 0.80f), layer.Width, layer.Height), 0, 0, layer.Width, layer.Height, GraphicsUnit.Pixel, ia);
+        }
+        return bmp;
+    }
+}
+
+/// <summary>L'œil du logo en filigrane pour les zones vides (rendu une fois par taille, ~8 % d'opacité).</summary>
+public static class Watermark
+{
+    static Bitmap _bmp;
+    public static Bitmap Get(int width)
+    {
+        if (_bmp != null && _bmp.Width == width) return _bmp;
+        int h = (int)(width * 0.62f);
+        using var layer = new Bitmap(width, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(layer))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Splash.DrawEye(g, width / 2f, h / 2f, width * 0.85f / 340f, 1, 1, 1, 0, 0);
+        }
+        var bmp = new Bitmap(width, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            using var ia = new System.Drawing.Imaging.ImageAttributes();
+            ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.10f });
+            g.DrawImage(layer, new Rectangle(0, 0, width, h), 0, 0, width, h, GraphicsUnit.Pixel, ia);
+        }
+        _bmp?.Dispose();
+        return _bmp = bmp;
     }
 }
