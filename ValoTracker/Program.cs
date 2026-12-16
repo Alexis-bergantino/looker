@@ -16,7 +16,7 @@ static class Program
         if (render != null)
         {
             // Outil de test : enregistre quelques images de l'animation.
-            foreach (var t in new[] { 0.2, 0.6, 0.8, 1.1, 1.6, 1.9, 2.2, 2.6, 2.8 })
+            foreach (var t in new[] { 0.1, 0.3, 0.5, 0.7, 0.9, 1.1, 1.6, 2.4, 2.7, 2.9, 3.0, 3.3 })
             {
                 using var s = new Splash { FixedT = t };
                 using var bmp = new Bitmap(s.Width, s.Height);

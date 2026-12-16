@@ -53,7 +53,7 @@ public sealed class Splash : Form
     static double Clamp01(double x) => Math.Clamp(x, 0, 1);
     static double EaseOut(double x) => 1 - Math.Pow(1 - Clamp01(x), 3);
     static double EaseIn(double x) => Math.Pow(Clamp01(x), 3);
-    static double EaseOutBack(double x) { x = Clamp01(x); const double c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.Pow(x - 1, 3) + c1 * Math.Pow(x - 1, 2); }
+    static double EaseOutBack(double x, double c1 = 1.70158) { x = Clamp01(x); double c3 = c1 + 1; return 1 + c3 * Math.Pow(x - 1, 3) + c1 * Math.Pow(x - 1, 2); }
     static double EaseInOut(double x) { x = Clamp01(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.Pow(-2 * x + 2, 3) / 2; }
 
     static Color Lerp(Color a, Color b, double k) => Color.FromArgb(
@@ -71,7 +71,8 @@ public sealed class Splash : Form
         // 1. le centre de l'œil apparaît (petit rebond)
         double appear = EaseOutBack(t / 0.35);
         // 2. les deux moitiés du contour arrivent et s'emboîtent (le haut d'abord, le bas juste après)
-        double top = EaseOutBack((t - 0.30) / 0.55), bottom = EaseOutBack((t - 0.42) / 0.55);
+        // léger dépassement seulement : les moitiés ne doivent pas passer par-dessus le blanc
+        double top = EaseOutBack((t - 0.30) / 0.55, 0.6), bottom = EaseOutBack((t - 0.42) / 0.55, 0.6);
         double impact = Clamp01((t - 0.97) / 0.4);          // onde de choc à l'emboîtement
         float bump = (float)(1 + 0.05 * Math.Sin(Math.PI * impact));
         // 3. rotation du viseur : démarre au choc puis s'emballe
@@ -158,7 +159,8 @@ public sealed class Splash : Form
         g.TranslateTransform(cx + sign * 230 * u * far, cy + sign * 380 * u * far);
         g.RotateTransform(-18 * far);
         g.TranslateTransform(-cx, -cy);
-        g.SetClip(new RectangleF(cx - 600 * u, upper ? cy - 400 * u : cy, 1200 * u, 400 * u), CombineMode.Intersect);
+        // les moitiés se recouvrent d'1 px à la jointure : aucun trait sombre entre elles
+        g.SetClip(new RectangleF(cx - 600 * u, upper ? cy - 400 * u : cy - 1, 1200 * u, 400 * u + 1), CombineMode.Intersect);
         using (var ring = Almond(cx, cy, 794 * u, 335 * u))
         {
             using var hole = Almond(cx, cy, 670 * u, 262 * u);
