@@ -161,7 +161,7 @@ public sealed class Tracker
             Status?.Invoke($"Connecté ({Api.Region.ToUpperInvariant()}).");
         }
 
-        if (!_historySynced) { _historySynced = true; await SyncHistoryAsync(20); await SyncRrAsync(); }
+        if (!_historySynced) { _historySynced = true; await SyncHistoryAsync(20); await SyncRrAsync(); QueueMissingSides(); }
         if (Demo && !_demoDone) await RunDemoAsync();
 
         var state = await Api.GetLoopStateAsync();
@@ -199,6 +199,8 @@ public sealed class Tracker
         {
             await LoadPregameAsync();
         }
+
+        if (state == "MENUS" && !_pendingSync) await FillSidesAsync();
 
         // Après une partie, l'historique Riot met parfois un moment à se mettre à jour.
         if (_pendingSync && DateTime.UtcNow >= _nextSync)
@@ -596,6 +598,32 @@ public sealed class Tracker
         return added;
     }
 
+    // ---------- Attaque / défense des parties déjà enregistrées ----------
+
+    const int SidesPerSession = 60;
+    readonly Queue<string> _sidesToFill = new();
+
+    /// <summary>Parties enregistrées par une ancienne version, sans les rounds de chaque côté : les plus récentes d'abord.</summary>
+    void QueueMissingSides()
+    {
+        _sidesToFill.Clear();
+        foreach (var m in Store.Matches.Values
+                     .Where(m => m.Sides == null && Store.StandardQueue(m.Queue) && m.Find(Me ?? "") != null)
+                     .OrderByDescending(m => m.StartMs).Take(SidesPerSession))
+            _sidesToFill.Enqueue(m.MatchId);
+    }
+
+    /// <summary>Complète une seule partie par tour de boucle, dans les menus : aucune requête de plus pendant une partie.</summary>
+    async Task FillSidesAsync()
+    {
+        if (!_sidesToFill.TryDequeue(out var id) || !Store.Matches.TryGetValue(id, out var m)) return;
+        var d = await Api.GetMatchDetailsAsync(id);
+        if (d == null && Api.LastStatus != 404) { _sidesToFill.Clear(); return; }   // panne ou limite : on reprendra au prochain lancement
+        m.Sides = (d == null ? null : ParseMatch(d)?.Sides) ?? new();               // 404 : partie trop ancienne, on n'y revient plus
+        Store.SaveMatch(m);
+        if (_sidesToFill.Count % 10 == 0) MatchesChanged?.Invoke();
+    }
+
     internal static MatchRecord ParseMatch(JsonNode d)
     {
         var info = d["matchInfo"];
@@ -659,6 +687,7 @@ public sealed class Tracker
                                 pr.Leg += (int?)x["legshots"] ?? 0;
                             }
                     }
+        rec.Sides = Sides.Compute(d["roundResults"] as JsonArray, rec.Queue, id => byId.TryGetValue(id, out var p) ? p.TeamId : null);
         return rec;
     }
 

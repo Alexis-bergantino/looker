@@ -249,8 +249,10 @@ public sealed class Config
     public bool DailyUpdateCheck { get; set; } = true;
     /// <summary>Looker démarre discrètement avec Windows et s'ouvre tout seul quand Valorant se lance.</summary>
     public bool OpenWithValorant { get; set; }
-    /// <summary>Onglet montré à l'ouverture (0 = Partie en cours).</summary>
+    /// <summary>Onglet montré à l'ouverture (0 = Partie en cours, voir MainForm.StartPages).</summary>
     public int StartPage { get; set; }
+    /// <summary>Rang visé (voir Labels.Tier), 0 = pas d'objectif.</summary>
+    public int GoalTier { get; set; }
     /// <summary>Colonnes cachées dans « Partie en cours » (voir LiveColumns).</summary>
     public List<string> HiddenLiveColumns { get; set; } = new();
     /// <summary>Rouvrir la fenêtre à la même place et à la même taille.</summary>

@@ -50,9 +50,25 @@ public sealed class MainForm : Form
     readonly StatTile _pRank = new("Rang actuel"), _pDelta = new("RR sur la période"), _pRecord = new("Bilan classé"), _pBest = new("Meilleur rang atteint");
     readonly RrChart _chart = new();
 
+    // Objectif de rang
+    readonly VButton _goalSet = new("Choisir un rang"), _goalDown = new("–") { Secondary = true }, _goalUp = new("+") { Secondary = true }, _goalClear = new("Retirer") { Secondary = true };
+    SettingRow _goalRow;
+
+    // Meilleurs moments
+    readonly ChipBar _momentModes = new("Tous les modes", "Compétition");
+    readonly StatTile _mHour = new("Meilleur moment"), _mDay = new("Meilleur jour"), _mTilt = new("Après 2 défaites d'affilée");
+    readonly CardList _moments = new(("Quand", 260), ("Parties", 90), ("Win rate", 130), ("Bilan", 120), ("K/D", 80), ("ACS", 80))
+    { Empty = "Aucune partie enregistrée pour l'instant." };
+
+    // Agents
+    readonly ChipBar _agentModes = new("Tous les modes", "Compétition", "Non classé", "Vélocité");
+    readonly CardList _agentsList = new(("", 64), ("Agent", 210), ("Parties", 80), ("Win rate", 110), ("Bilan", 110), ("K/D", 80), ("ACS", 80), ("ADR", 80), ("HS %", 70))
+    { Empty = "Aucune partie enregistrée pour l'instant." };
+
     // Cartes
+    readonly Label _sideSummary = Hint("");
     readonly ChipBar _mapModes = new("Tous les modes", "Compétition", "Non classé");
-    readonly CardList _mapsList = new(("Carte", 220), ("Parties", 90), ("Win rate", 130), ("Bilan", 110), ("K/D", 80), ("ACS", 80), ("HS %", 70))
+    readonly CardList _mapsList = new(("Carte", 220), ("Parties", 80), ("Win rate", 95), ("Attaque", 130), ("Défense", 130), ("Bilan", 110), ("K/D", 75), ("ACS", 75), ("HS %", 70))
     { Empty = "Aucune partie enregistrée pour l'instant." };
 
     readonly CardList _people = new(("Joueur", 240), ("Parties", 80), ("Avec moi", 120), ("Contre moi", 120), ("Win rate", 110), ("K/D", 80), ("ACS", 80), ("HS %", 70));
@@ -130,16 +146,18 @@ public sealed class MainForm : Form
         AddPage("10 dernières", Last10Page());
         AddPage("Progression", ProgressPage());
         AddPage("Cartes", MapsPage());
+        AddPage("Agents", AgentsPage());
         AddPage("Historique", HistoryPage());
         AddPage("Joueurs", PeoplePage());
         AddPage("Réglages", SettingsPage());
+        FitNav();
         // Décor de fond : les conteneurs unis deviennent transparents pour le laisser voir
         Backdrop.Host = this;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
         _live.Empty = "En attente d'une partie…";
         MakeSeeThrough(this);
         var pageArg = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--page="));
-        ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi >= 0 && pi < _pages.Count ? pi : Math.Clamp(_t.Store.Config.StartPage, 0, _pages.Count - 2));   // jamais Réglages
+        ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi >= 0 && pi < _pages.Count ? pi : StartPages[Math.Clamp(_t.Store.Config.StartPage, 0, StartPages.Length - 1)]);
 
         _tray.Icon = Brand.AppIcon;
         _tray.Text = "Looker";
@@ -335,7 +353,7 @@ public sealed class MainForm : Form
 
     void RepaintIcons()
     {
-        _live.Repaint(); _finished.Repaint(); _last10.Repaint(); _matches.Repaint(); _tAgent.Invalidate();
+        _live.Repaint(); _finished.Repaint(); _last10.Repaint(); _matches.Repaint(); _agentsList.Repaint(); _tAgent.Invalidate();
         foreach (Form f in OwnedForms) f.Invalidate(true);
     }
 
@@ -352,10 +370,13 @@ public sealed class MainForm : Form
             TextRenderer.DrawText(e.Graphics, "LOOKER", Theme.Title, new Rectangle(46, 12, 130, 40), Theme.Text, TextFormatFlags.VerticalCenter);
         };
         _nav.Dock = DockStyle.Fill; _nav.BackColor = Theme.Bg; _nav.WrapContents = false; _nav.Padding = new Padding(8, 0, 0, 0);
+        _nav.SizeChanged += (_, _) => FitNav();
         header.Controls.Add(_nav);
         header.Controls.Add(logo);
         return header;
     }
+
+    void FitNav() => NavButton.Fit(_pages.Select(p => p.btn).ToList(), _nav.ClientSize.Width - _nav.Padding.Horizontal);
 
     void AddPage(string title, Control page)
     {
@@ -368,6 +389,9 @@ public sealed class MainForm : Form
         _content.Controls.Add(page);
         _pages.Add((btn, page));
     }
+
+    /// <summary>Onglet de chaque valeur de Config.StartPage : les anciennes gardent leur sens, les nouvelles s'ajoutent à la fin.</summary>
+    static readonly int[] StartPages = { 0, 1, 2, 3, 5, 6, 4 };
 
     void ShowPage(int index)
     {
@@ -432,7 +456,35 @@ public sealed class MainForm : Form
         _chart.ResultOf = RankedResult;
         var chartBox = new Panel { BackColor = Theme.Bg, Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
         chartBox.Controls.Add(_chart);
-        return Stack(Heading("Progression du RR"), Spacer(6), tiles, chartBox);
+        _goalRow = new SettingRow("Objectif de rang", "", _goalSet, _goalDown, _goalUp, _goalClear);
+        _goalSet.Click += (_, _) => SetGoal(LowestGoal);
+        _goalDown.Click += (_, _) => SetGoal(_t.Store.Config.GoalTier - 1);
+        _goalUp.Click += (_, _) => SetGoal(_t.Store.Config.GoalTier + 1);
+        _goalClear.Click += (_, _) => SetGoal(0);
+        var rr = Stack(new Panel(), tiles, _goalRow, chartBox);
+        rr.Dock = DockStyle.Fill;
+
+        var bar = Bar(_momentModes);
+        _momentModes.Changed += _ => RefreshMoments();
+        var moments = Stack(new Panel(), bar, new TileGrid(3, _mHour, _mDay, _mTilt), _moments);
+        moments.Dock = DockStyle.Fill; moments.Visible = false;
+
+        var views = new ChipBar("Courbe de RR", "Meilleurs moments");
+        views.Changed += i => { rr.Visible = i == 0; moments.Visible = i == 1; };
+        return Stack(Heading("Progression"), Spacer(6), Bar(views), rr, moments);
+    }
+
+    static FlowLayoutPanel Bar(Control c)
+    {
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Bg, WrapContents = false };
+        bar.Controls.Add(c);
+        return bar;
+    }
+
+    Control AgentsPage()
+    {
+        _agentModes.Changed += _ => RefreshAgents();
+        return Stack(Heading("Mes stats par agent"), Spacer(6), Bar(_agentModes), Spacer(4), _agentsList);
     }
 
     Control MapsPage()
@@ -440,7 +492,7 @@ public sealed class MainForm : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Bg, WrapContents = false };
         _mapModes.Changed += _ => RefreshMaps();
         bar.Controls.Add(_mapModes);
-        return Stack(Heading("Mes stats par carte"), Spacer(6), bar, Spacer(4), _mapsList);
+        return Stack(Heading("Mes stats par carte"), Spacer(6), bar, _sideSummary, _mapsList);
     }
 
     Control HistoryPage()
@@ -491,8 +543,8 @@ public sealed class MainForm : Form
             _t.Store.SaveConfig();
         });
 
-        var start = new ChipBar("En cours", "10 dernières", "Progression", "Cartes", "Historique", "Joueurs");
-        start.Select(Math.Clamp(cfg.StartPage, 0, 5));
+        var start = new ChipBar("En cours", "10 dernières", "Progression", "Cartes", "Historique", "Joueurs", "Agents");
+        start.Select(Math.Clamp(cfg.StartPage, 0, StartPages.Length - 1));
         start.Changed += i => { cfg.StartPage = i; _t.Store.SaveConfig(); };
 
         _updateBtn.Click += async (_, _) => await UpdateClickAsync();
@@ -662,7 +714,9 @@ public sealed class MainForm : Form
         _serverRow.Sub = region == null ? "Détecté automatiquement au lancement de Valorant." : $"{RegionName(region)}, détecté automatiquement.";
         RefreshLast10();
         RefreshProgress();
+        RefreshMoments();
         RefreshMaps();
+        RefreshAgents();
         RefreshHistory();
         RefreshPeople();
     }
@@ -758,7 +812,7 @@ public sealed class MainForm : Form
         }
         _chart.SetPoints(pts);
         ShowMyRank(_pRank);
-        if (pts.Count == 0) { _pDelta.Set("–"); _pRecord.Set("–"); _pBest.Set("–"); return; }
+        if (pts.Count == 0) { _pDelta.Set("–"); _pRecord.Set("–"); _pBest.Set("–"); ShowGoal(pts); return; }
         // Bouclier de rang : défaite annoncée par Riot mais rang et RR inchangés
         for (int i = 1; i < pts.Count; i++)
         {
@@ -773,6 +827,130 @@ public sealed class MainForm : Form
         _pRecord.Set($"{w} V  ·  {l} D", $"{(w + l > 0 ? 100.0 * w / (w + l) : 0):0} % de victoires", WrColor(w + l > 0 ? 100.0 * w / (w + l) : 0));
         var best = pts.OrderByDescending(p => p.Value).First();
         _pBest.Set(Labels.Tier(best.Tier), $"{best.Rr} RR · le {DateTimeOffset.FromUnixTimeMilliseconds(best.StartMs).LocalDateTime.ToString("d MMM", Fr)}", Theme.TierColor(best.Tier));
+        ShowGoal(pts);
+    }
+
+    // ---------- Objectif de rang ----------
+
+    /// <summary>Rang actuel, ou celui de la dernière partie classée si aucun n'a encore été lu.</summary>
+    int CurrentTier => _t.MyRank?.Tier ?? 0;
+
+    /// <summary>Premier rang au-dessus du tien.</summary>
+    int LowestGoal => Math.Max(RankGoal.FirstTier, CurrentTier + 1);
+
+    void SetGoal(int tier)
+    {
+        _t.Store.Config.GoalTier = tier;
+        _t.Store.SaveConfig();
+        RefreshProgress();
+    }
+
+    void ShowGoal(List<RrPoint> pts)
+    {
+        int goal = _t.Store.Config.GoalTier, tier = CurrentTier;
+        _goalRow.Text = goal > 0 ? "Objectif : " + Labels.Tier(goal) : "Objectif de rang";
+        _goalRow.SubColor = Theme.Muted;
+        _goalSet.Visible = goal == 0 && tier < RankGoal.LastTier;
+        _goalDown.Visible = goal > LowestGoal;
+        _goalUp.Visible = goal > 0 && goal < RankGoal.LastTier;
+        _goalClear.Visible = goal > 0;
+
+        if (goal > 0 && tier >= goal) { _goalRow.Sub = "Objectif atteint, bravo !"; _goalRow.SubColor = Theme.Win; return; }
+        if (tier >= RankGoal.LastTier) { _goalRow.Sub = "À partir d'Immortel, les paliers ne sont plus fixes : pas d'estimation possible."; return; }
+        if (goal == 0) { _goalRow.Sub = "Choisis un rang : Looker estime les victoires qu'il te manque."; return; }
+        if (tier < 3) { _goalRow.Sub = "L'estimation arrive dès que ton rang de l'acte en cours est connu."; return; }
+
+        var e = RankGoal.Compute(tier * 100 + Math.Max(0, _t.MyRank.Rr), goal, pts.Select(p => (RankedResult(p), p.RealDelta ?? p.Earned)).ToList());
+        var text = $"Il manque {e.Missing} RR, soit {Plural(e.Straight, "victoire")} de suite" +
+                   (e.Measured ? $" à {e.Gain:0} RR en moyenne." : $" en comptant {e.Gain:0} RR par victoire.");
+        if (e.Games is { } games) text += $" À ton rythme actuel : environ {Plural(games, "partie")}, dont {Plural(e.Wins.Value, "victoire")}.";
+        else if (e.Stuck) text += " À ton rythme actuel, ton RR n'avance pas.";
+        _goalRow.Sub = text;
+    }
+
+    static string Plural(int n, string word) => $"{n} {word}{(n > 1 ? "s" : "")}";
+
+    // ---------- Meilleurs moments ----------
+
+    void RefreshMoments()
+    {
+        var me = _t.Me;
+        var all = MyMatches().Where(m => Store.StandardQueue(m.Queue)).ToList();
+        var games = _momentModes.Selected == 1 ? all.Where(m => m.Queue == "competitive").ToList() : all;
+        var rows = new List<CardRow>();
+        if (games.Count == 0)
+        {
+            foreach (var t in new[] { _mHour, _mDay, _mTilt }) t.Set("–");
+            _moments.SetRows(rows);
+            return;
+        }
+
+        void Section(string title, List<(string name, string sub, Totals stats)> lines)
+        {
+            rows.Add(CardRow.Heading(title, Theme.Muted));
+            foreach (var (name, sub, s) in lines)
+            {
+                bool enough = s.Decided >= Moments.MinGames;
+                var color = enough ? WrColor(s.WinRate) : Theme.Muted;
+                rows.Add(new CardRow(
+                    new Cell { Text = name, Sub = sub, Bold = true },
+                    s.Games.ToString(),
+                    s.Decided > 0 ? new Cell { Text = $"{s.WinRate:0} %", Pill = true, Color = color } : "–",
+                    s.Decided > 0 ? $"{s.Wins} V - {s.Losses} D" : "–",
+                    s.Games > 0 ? Kd(s.Kills, s.Deaths) : "–",
+                    s.Games > 0 ? s.Acs.ToString("0") : "–")
+                { Accent = color == Theme.Text ? Theme.Muted : color });
+            }
+        }
+        static void Best(StatTile tile, List<(string name, string sub, Totals stats)> lines)
+        {
+            var known = lines.Where(l => l.stats.Decided >= Moments.MinGames).OrderByDescending(l => l.stats.WinRate).ThenByDescending(l => l.stats.Decided).ToList();
+            if (known.Count < 2) { tile.Set("–", $"il faut {Moments.MinGames} parties sur 2 créneaux"); return; }
+            tile.Set(known[0].name, $"{known[0].stats.WinRate:0} % de victoires sur {known[0].stats.Decided} parties", WrColor(known[0].stats.WinRate));
+        }
+
+        var hours = Moments.ByHour(games, me);
+        var days = Moments.ByDay(games, me);
+        var after = Moments.AfterTwoLosses(all, me);
+        var tilt = new Totals(games.Where(m => after.Contains(m.MatchId)), me);
+        var rest = new Totals(games.Where(m => !after.Contains(m.MatchId)), me);
+        Best(_mHour, hours);
+        Best(_mDay, days);
+        if (tilt.Decided >= Moments.MinGames) _mTilt.Set($"{tilt.WinRate:0} %", $"de victoires, {rest.WinRate:0} % le reste du temps", WrColor(tilt.WinRate));
+        else _mTilt.Set("–", $"{Plural(tilt.Decided, "partie")} sur {Moments.MinGames} nécessaires");
+
+        Section("SELON L'HEURE", hours);
+        Section("SELON LE JOUR", days);
+        Section("APRÈS DEUX DÉFAITES", new() { ("Après 2 défaites d'affilée", "moins de 3 h après la précédente", tilt), ("Le reste du temps", null, rest) });
+        _moments.SetRows(rows);
+    }
+
+    // ---------- Agents ----------
+
+    void RefreshAgents()
+    {
+        var me = _t.Me;
+        string q = _agentModes.Selected switch { 1 => "competitive", 2 => "unrated", 3 => "swiftplay", _ => null };
+        var rows = MyMatches(q).Where(m => Store.StandardQueue(m.Queue) && m.Find(me).Agent != null).GroupBy(m => m.Find(me).Agent)
+            .Select(g => (agent: g.Key, s: new Totals(g, me), last: g.Max(m => m.StartMs)))
+            .OrderByDescending(x => x.s.Games).ThenByDescending(x => x.s.WinRate)
+            .Select(x =>
+            {
+                var s = x.s;
+                var color = s.Decided > 0 ? WrColor(s.WinRate) : Theme.Muted;
+                return new CardRow(
+                    new Cell { Icons = new() { (x.agent, "", "") }, IconSize = 38 },
+                    new Cell { Text = _t.Store.Agent(x.agent), Sub = "joué le " + DateTimeOffset.FromUnixTimeMilliseconds(x.last).LocalDateTime.ToString("d MMM", Fr), Bold = true },
+                    s.Games.ToString(),
+                    s.Decided > 0 ? new Cell { Text = $"{s.WinRate:0} %", Pill = true, Color = color } : "–",
+                    $"{s.Wins} V - {s.Losses} D",
+                    Kd(s.Kills, s.Deaths),
+                    s.Acs.ToString("0"),
+                    s.Adr.ToString("0"),
+                    s.Shots > 0 ? $"{100.0 * s.Head / s.Shots:0} %" : "–")
+                { Accent = color == Theme.Text ? Theme.Muted : color };
+            }).ToList();
+        _agentsList.SetRows(rows);
     }
 
     /// <summary>
@@ -791,9 +969,15 @@ public sealed class MainForm : Form
     {
         var me = _t.Me;
         string q = _mapModes.Selected switch { 1 => "competitive", 2 => "unrated", _ => null };
-        var rows = MyMatches(q).Where(m => m.MapId != null).GroupBy(m => m.MapId)
+        var list = MyMatches(q).Where(m => m.MapId != null).ToList();
+        var total = MySides(list, me);
+        _sideSummary.Text = total.AtkPlayed + total.DefPlayed == 0
+            ? "Attaque et défense : se remplit quand Valorant est ouvert."
+            : $"Rounds gagnés  ·  {SideText("attaque", total.AtkWon, total.AtkPlayed)}  ·  {SideText("défense", total.DefWon, total.DefPlayed)}";
+        var rows = list.GroupBy(m => m.MapId)
             .Select(g =>
             {
+                var sides = MySides(g, me);
                 var ps = g.Select(m => (m, p: m.Find(me))).ToList();
                 int w = ps.Count(x => x.m.WinningTeam != null && x.p.TeamId == x.m.WinningTeam);
                 int l = ps.Count(x => x.m.WinningTeam != null && x.p.TeamId != x.m.WinningTeam);
@@ -805,6 +989,8 @@ public sealed class MainForm : Form
                     new Cell { Text = _t.Store.Map(g.Key), Sub = "agent le plus joué : " + _t.Store.Agent(fav), Bold = true },
                     g.Count().ToString(),
                     w + l > 0 ? new Cell { Text = $"{wr:0} %", Pill = true, Color = WrColor(wr) } : "–",
+                    SideCell(sides.AtkWon, sides.AtkPlayed),
+                    SideCell(sides.DefWon, sides.DefPlayed),
                     $"{w} V - {l} D",
                     Kd(k, d),
                     acs.ToString("0"),
@@ -814,6 +1000,24 @@ public sealed class MainForm : Form
             .OrderByDescending(x => x.games).ThenByDescending(x => x.wr)
             .Select(x => x.row).ToList();
         _mapsList.SetRows(rows);
+    }
+
+    static SideTally MySides(IEnumerable<MatchRecord> matches, string me)
+    {
+        var sum = new SideTally();
+        foreach (var m in matches)
+            if (m.Sides != null && m.Find(me)?.TeamId is { } team && m.Sides.TryGetValue(team, out var s)) sum.Add(s);
+        return sum;
+    }
+
+    static string SideText(string side, int won, int played) => played == 0 ? $"{side} –" : $"{side} {100.0 * won / played:0} % ({won} sur {played})";
+
+    /// <summary>Un round se joue presque à pile ou face : les couleurs s'allument plus près de 50 % que pour les parties.</summary>
+    static Cell SideCell(int won, int played)
+    {
+        if (played == 0) return "–";
+        double pct = 100.0 * won / played;
+        return new Cell { Text = $"{pct:0} %", Sub = $"{won} sur {played} rounds", Color = pct >= 53 ? Theme.Win : pct <= 47 ? Theme.Loss : Theme.Text };
     }
 
     string QueueFilterId() => _modes.Selected switch

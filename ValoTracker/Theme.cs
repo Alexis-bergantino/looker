@@ -547,12 +547,25 @@ public sealed class NavButton : Control
     public NavGroup Group;
     public bool Active => Group?.Target == this;
 
+    const int Padding0 = 30, PaddingMin = 12;
+
+    /// <summary>Resserre les onglets quand la fenêtre est trop étroite pour les montrer tous.</summary>
+    public static void Fit(IReadOnlyCollection<NavButton> buttons, int available)
+    {
+        if (buttons.Count == 0) return;
+        int text = buttons.Sum(b => b._textWidth + NavGroup.Gap);
+        int pad = Math.Clamp((available - text) / buttons.Count, PaddingMin, Padding0);
+        foreach (var b in buttons) b.Width = b._textWidth + pad + NavGroup.Gap;
+    }
+    readonly int _textWidth;
+
     public NavButton(string text)
     {
         Text = text; Font = Theme.Nav; Cursor = Cursors.Hand;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
         // les onglets se touchent : l'écart entre pastilles est inclus dans la largeur, pour que la pastille glisse sans trou
-        Size = new Size(TextRenderer.MeasureText(Text, Font).Width + 30 + NavGroup.Gap, 60);
+        _textWidth = TextRenderer.MeasureText(Text, Font).Width;
+        Size = new Size(_textWidth + Padding0 + NavGroup.Gap, 60);
         Margin = Padding.Empty;
     }
 
