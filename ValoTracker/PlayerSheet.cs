@@ -14,7 +14,7 @@ public sealed class PlayerSheet : Form
 
     readonly Label _title = new() { Font = Theme.Title, ForeColor = Theme.Text, Dock = DockStyle.Top, Height = 40, TextAlign = ContentAlignment.MiddleLeft };
     readonly Label _hint = new() { Font = Theme.Body, ForeColor = Theme.Muted, Dock = DockStyle.Top, Height = 28, TextAlign = ContentAlignment.MiddleLeft };
-    readonly StatTile _tRank = new("Rang actuel", 220), _tGames = new("Parties", 150), _tWr = new("Win rate", 160), _tKd = new("K/D", 150), _tAcs = new("ACS moyen", 160);
+    readonly StatTile _tRank = new("Rang actuel"), _tGames = new("Parties"), _tWr = new("Win rate"), _tKd = new("K/D"), _tAcs = new("ACS moyen");
     readonly CardList _agents = new(("", 52), ("Agent", 120), ("Parties", 80), ("Win rate", 100), ("K/D", 60)) { RowHeight = 46 };
     readonly CardList _maps = new(("Carte", 150), ("Parties", 80), ("Win rate", 100), ("K/D", 60)) { RowHeight = 46 };
     readonly CardList _games = new(("", 56), ("Carte", 210), ("Résultat", 140), ("K / D / A", 130), ("ACS", 80));
@@ -29,8 +29,7 @@ public sealed class PlayerSheet : Form
         Padding = new Padding(22, 10, 22, 14);
         _title.Text = name;
 
-        var tiles = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
-        tiles.Controls.AddRange(new Control[] { _tRank, _tGames, _tWr, _tKd, _tAcs });
+        var tiles = new TileGrid(5, _tRank, _tGames, _tWr, _tKd, _tAcs);
 
         var split = new TableLayoutPanel { Dock = DockStyle.Top, Height = 250, ColumnCount = 2, BackColor = Theme.Bg };
         split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -88,7 +87,9 @@ public sealed class PlayerSheet : Form
         // Ligne d'état seulement s'il y a quelque chose à signaler (pas de texte explicatif une fois chargé)
         _hint.Text = _t.Api.Connected ? "Aucune partie classique récente trouvée." : "Aucune partie connue. Lance Valorant pour charger sa fiche.";
         _hint.Visible = games.Count == 0;
-        if (_tRank.Value == "–") _tRank.Set("–", _t.Api.Connected ? "" : "Valorant fermé");
+        if (_tRank.Value == "–" && _puuid == _t.Me && _t.MyRank is { } mine)
+            _tRank.Set(Labels.Tier(mine.Tier), Labels.RankDetail(mine, !_t.Api.Connected), Theme.TierColor(mine.Tier));
+        else if (_tRank.Value == "–") _tRank.Set("–", _t.Api.Connected ? "" : "Valorant fermé");
 
         int w = games.Count(g => g.Won), decided = games.Count(g => !g.Draw);
         double wr = decided > 0 ? 100.0 * w / decided : 0;

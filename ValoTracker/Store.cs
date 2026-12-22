@@ -249,4 +249,33 @@ public sealed class Config
     public bool DailyUpdateCheck { get; set; } = true;
     /// <summary>Looker démarre discrètement avec Windows et s'ouvre tout seul quand Valorant se lance.</summary>
     public bool OpenWithValorant { get; set; }
+    /// <summary>Onglet montré à l'ouverture (0 = Partie en cours).</summary>
+    public int StartPage { get; set; }
+    /// <summary>Colonnes cachées dans « Partie en cours » (voir LiveColumns).</summary>
+    public List<string> HiddenLiveColumns { get; set; } = new();
+    /// <summary>Rouvrir la fenêtre à la même place et à la même taille.</summary>
+    public bool KeepWindow { get; set; } = true;
+    public WindowPlace Window { get; set; }
+    /// <summary>Dernier rang connu, montré quand Valorant est fermé.</summary>
+    public KnownRank LastRank { get; set; }
+
+    public bool ShowsColumn(string id) => HiddenLiveColumns?.Contains(id) != true;
+}
+
+public sealed class WindowPlace
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Maximized { get; set; }
+}
+
+public sealed class KnownRank
+{
+    public string Puuid { get; set; }
+    public int Tier { get; set; }
+    public int Peak { get; set; } = -1;
+    public int Rr { get; set; } = -1;
+    public DateTime AtUtc { get; set; }
 }

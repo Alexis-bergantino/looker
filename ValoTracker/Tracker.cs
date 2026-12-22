@@ -73,8 +73,20 @@ public sealed class Tracker
     CancellationTokenSource _statsCts;
     readonly HashSet<string> _fetchedDetails = new();
 
-    /// <summary>Ton rang (acte en cours), ton pic et tes RR, lus à la connexion et après chaque partie.</summary>
-    public int MyRank = -1, MyPeak = -1, MyRr = -1;
+    /// <summary>
+    /// Ton rang (acte en cours), ton pic et tes RR : lus à la connexion et après chaque partie, puis gardés sur disque.
+    /// Null si aucun rang n'a encore été vu pour ce compte.
+    /// </summary>
+    public KnownRank MyRank
+    {
+        get
+        {
+            if (Store.Config.LastRank is { } r && r.Puuid == Me) return r;
+            // Ancienne version : pas de rang gardé, mais la courbe de RR en contient un
+            var p = Store.Rr.Where(x => x.Puuid == null || x.Puuid == Me).MaxBy(x => x.StartMs);
+            return p == null || Me == null ? null : new KnownRank { Puuid = Me, Tier = p.Tier, Rr = p.Rr, AtUtc = DateTimeOffset.FromUnixTimeMilliseconds(p.StartMs).UtcDateTime };
+        }
+    }
 
     /// <summary>Nombre de parties récentes examinées par joueur pour le win rate et les agents.</summary>
     public const int RecentGames = 10;
@@ -252,7 +264,7 @@ public sealed class Tracker
         await FillLiveAsync(players);
         var title = $"En partie · {Store.Map((string)m["MapID"])}";
         LiveChanged?.Invoke(players, title);
-        await LoadSkinsAsync(id, players);
+        if (Store.Config.ShowsColumn("skins")) await LoadSkinsAsync(id, players);
         LiveChanged?.Invoke(players, title);
         StartLiveStats(players, title);
         Status?.Invoke("Partie en cours.");
@@ -338,7 +350,9 @@ public sealed class Tracker
     {
         var mmr = await Api.GetMmrAsync(Api.Puuid);
         if (mmr == null) return;
-        (MyRank, MyPeak, MyRr) = ParseMmr(mmr);
+        var (now, peak, rr) = ParseMmr(mmr);
+        Store.Config.LastRank = new KnownRank { Puuid = Api.Puuid, Tier = now, Peak = peak, Rr = rr, AtUtc = DateTime.UtcNow };
+        Store.SaveConfig();
         MatchesChanged?.Invoke();
     }
 

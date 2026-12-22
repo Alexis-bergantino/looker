@@ -13,6 +13,8 @@ public sealed class RrChart : Control
     public Func<RrPoint, bool?> ResultOf = p => p.Earned > 0 ? true : p.Earned < 0 || p.Shield ? false : null;
     static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
 
+    static readonly Color Line = Color.FromArgb(120, 165, 210);   // neutre : le vert et le rouge sont pour les résultats
+
     public RrChart()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -94,10 +96,10 @@ public sealed class RrChart : Control
             area.AddLine(pts[^1].X, pts[^1].Y, pts[^1].X, r.Bottom);
             area.AddLine(pts[^1].X, r.Bottom, pts[0].X, r.Bottom);
             area.CloseFigure();
-            using var br = new LinearGradientBrush(new RectangleF(r.Left, r.Top - 1, r.Width, r.Height + 2), Theme.Alpha(Theme.Red, 70), Theme.Alpha(Theme.Red, 0), 90f);
+            using var br = new LinearGradientBrush(new RectangleF(r.Left, r.Top - 1, r.Width, r.Height + 2), Theme.Alpha(Line, 60), Theme.Alpha(Line, 0), 90f);
             g.FillPath(br, area);
         }
-        using (var pen = new Pen(Theme.Red, 2.5f) { LineJoin = LineJoin.Round })
+        using (var pen = new Pen(Line, 2.5f) { LineJoin = LineJoin.Round })
             g.DrawLines(pen, pts);
 
         for (int i = 0; i < pts.Length; i++)

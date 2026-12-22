@@ -37,7 +37,7 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
 - **Joueurs** : les joueurs croisés au moins 2 fois, ton bilan avec et contre eux, leur win rate.
 - **Fiche joueur** : clic sur un joueur (en partie, dans un tableau des scores ou dans Joueurs) pour voir ses 20 dernières parties, ses agents et ses cartes. Jamais pour un joueur masqué.
 - **Récap de session** : quand Valorant se ferme, une carte en bas à droite résume la session (victoires/défaites, RR, meilleure partie).
-- **Réglages** (interrupteurs) : serveur détecté automatiquement, ouverture automatique avec Valorant, récap de session, animation d'ouverture, affichage des stats des autres.
+- **Réglages**, rangés par groupes : stats des autres joueurs, colonnes affichées dans Partie en cours, ouverture automatique avec Valorant, animation et onglet d'ouverture, taille et position de la fenêtre gardées, récap de session, mises à jour. Le serveur est détecté automatiquement.
 
 ## Sources de données
 

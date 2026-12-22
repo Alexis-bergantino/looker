@@ -4,11 +4,11 @@ namespace ValoTracker;
 
 /// <summary>
 /// Icônes des agents, téléchargées une seule fois depuis le CDN de valorant-api.com
-/// puis gardées sur disque (%APPDATA%\Looker\agents) et en mémoire en petite taille (~3 Ko chacune).
+/// puis gardées sur disque (%APPDATA%\Looker\agents) et en mémoire en petite taille (~9 Ko chacune).
 /// </summary>
 public static class AgentIcons
 {
-    public const int Size = 26;
+    const int Size = 48;      // affichées jusqu'à 40 px : jamais agrandies, donc nettes
     static readonly string Dir = Path.Combine(Store.Dir, "agents");
     static readonly Dictionary<string, Image> Cache = new();
     static readonly HashSet<string> Pending = new();

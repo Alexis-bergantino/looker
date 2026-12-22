@@ -91,7 +91,7 @@ sealed class Switch : Control
     {
         var g = e.Graphics; g.Clear(Parent?.BackColor ?? UI.Bg); UI.Smooth(g);
         var track = new RectangleF(1, (Height - 22) / 2f, 42, 22);
-        UI.Fill(g, UI.Mix(UI.Border, UI.Red, _pos), track, 11);
+        UI.Fill(g, UI.Mix(UI.Border, UI.Green, _pos), track, 11);
         using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, track.X + 3 + _pos * 20, track.Y + 3, 16, 16);
         TextRenderer.DrawText(g, Text, Font, new Rectangle(54, 0, Width - 54, Height), _on ? UI.Text : UI.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }

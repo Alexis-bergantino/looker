@@ -9,7 +9,9 @@ public static class Theme
     public static readonly Color Bg = Color.FromArgb(15, 25, 35);        // #0F1923
     public static readonly Color Surface = Color.FromArgb(25, 37, 49);
     public static readonly Color SurfaceHi = Color.FromArgb(33, 48, 63);
+    public static readonly Color SurfaceMe = Color.FromArgb(38, 55, 70);   // ta ligne dans une liste
     public static readonly Color Hover2 = Color.FromArgb(44, 60, 76);
+    public static readonly Color Border2 = Color.FromArgb(58, 76, 94);
     public static readonly Color Border = Color.FromArgb(38, 52, 66);
     public static readonly Color Red = Color.FromArgb(255, 70, 85);      // #FF4655
     public static readonly Color Text = Color.FromArgb(236, 232, 225);   // #ECE8E1
@@ -43,6 +45,9 @@ public static class Theme
         _ => Color.FromArgb(255, 240, 170)
     };
 
+    public static Color Mix(Color a, Color b, float k) => Color.FromArgb(
+        (int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
+
     public static Color Alpha(Color c, int a) => Color.FromArgb(a, c);
 
     public static GraphicsPath Round(RectangleF r, float radius)
@@ -66,11 +71,11 @@ public static class Theme
     }
 
     /// <summary>Petite étiquette arrondie colorée (rang, résultat, win rate…).</summary>
-    public static int Pill(Graphics g, string text, Font f, Color c, int x, int centerY)
+    public static int Pill(Graphics g, string text, Font f, Color c, int x, int centerY, int height = 24)
     {
         var size = TextRenderer.MeasureText(g, text, f, Size.Empty, TextFormatFlags.NoPadding);
-        var r = new Rectangle(x, centerY - 12, size.Width + 18, 24);
-        FillRound(g, Alpha(c, 40), r, 12);
+        var r = new Rectangle(x, centerY - height / 2, size.Width + 18, height);
+        FillRound(g, Alpha(c, 40), r, height / 2f);
         TextRenderer.DrawText(g, text, f, r, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         return r.Width;
     }
@@ -148,13 +153,16 @@ public sealed class CardList : Panel
     List<CardRow> _rows = new();
     int _hover = -1;
     public int RowHeight { get; set; } = 54;
-    public int Gap { get; set; } = 6;
-    const int HeaderH = 28, SectionH = 38;
+    /// <summary>Resserre les lignes (jusqu'à MinRowH) pour que toute la liste tienne sans défiler.</summary>
+    public bool FitRows { get; set; }
+    const int HeaderH = 28, MinRowH = 42;
+    int _rowH = 54, _gap = 6, _sectionH = 38;      // tailles réelles, voir MeasureRows
+    readonly HashSet<int> _hidden = new();
 
     public event Action<CardRow> RowActivated;
     readonly ToolTip _tip = DarkTip();
 
-    /// <summary>Infobulle aux couleurs de Looker (fond sombre, bord rouge, texte clair).</summary>
+    /// <summary>Infobulle aux couleurs de Looker (fond sombre, liseré vert, texte clair).</summary>
     static ToolTip DarkTip()
     {
         var tip = new ToolTip { InitialDelay = 250, ReshowDelay = 100, AutoPopDelay = 15000, OwnerDraw = true, BackColor = Theme.Surface, ForeColor = Theme.Text };
@@ -169,8 +177,8 @@ public sealed class CardList : Panel
         {
             var g = e.Graphics;
             using (var bg = new SolidBrush(Theme.Surface)) g.FillRectangle(bg, e.Bounds);
-            using (var border = new Pen(Theme.Red)) g.DrawRectangle(border, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
-            using (var accent = new SolidBrush(Theme.Red)) g.FillRectangle(accent, 0, 0, 3, e.Bounds.Height);
+            using (var border = new Pen(Theme.Border2)) g.DrawRectangle(border, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+            using (var accent = new SolidBrush(Theme.Win)) g.FillRectangle(accent, 0, 0, 3, e.Bounds.Height);
             int y = pad - 3;
             foreach (var line in e.ToolTipText.Split('\n'))
             {
@@ -210,10 +218,34 @@ public sealed class CardList : Panel
     {
         _rows = rows;
         _hover = -1;
-        int h = HeaderH + rows.Sum(r => r.Section != null ? SectionH : RowHeight + Gap) + 8;
-        AutoScrollMinSize = new Size(0, h);
+        MeasureRows();
         Invalidate();
     }
+
+    int RowsHeight => _rows.Sum(r => r.Section != null ? _sectionH : _rowH + _gap);
+
+    void MeasureRows()
+    {
+        _rowH = RowHeight; _gap = 6; _sectionH = 38;
+        int avail = ClientSize.Height - HeaderH - 4;
+        if (FitRows && avail > 0 && RowsHeight > avail)
+        {
+            int sections = _rows.Count(r => r.Section != null), cards = _rows.Count - sections;
+            _gap = 4; _sectionH = 28;
+            if (cards > 0) _rowH = Math.Clamp((avail - sections * _sectionH) / cards - _gap, MinRowH, RowHeight);
+        }
+        AutoScrollMinSize = new Size(0, HeaderH + RowsHeight + 4);
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); MeasureRows(); }
+
+    /// <summary>Montre ou cache une colonne ; les autres se partagent la place.</summary>
+    public void ShowColumn(int index, bool show)
+    {
+        if (show ? _hidden.Remove(index) : _hidden.Add(index)) Invalidate();
+    }
+
+    bool Clickable(CardRow r) => RowActivated != null && r.Tag != null;
 
     public void Repaint() => Invalidate();
 
@@ -226,7 +258,7 @@ public sealed class CardList : Panel
         int y = HeaderH + AutoScrollPosition.Y;
         for (int i = 0; i < _rows.Count; i++)
         {
-            int h = _rows[i].Section != null ? SectionH : RowHeight + Gap;
+            int h = _rows[i].Section != null ? _sectionH : _rowH + _gap;
             if (mouseY >= y && mouseY < y + h) return _rows[i].Section != null ? -1 : i;
             y += h;
         }
@@ -245,7 +277,7 @@ public sealed class CardList : Panel
                 if (e.X >= xs[c] && e.X < xs[c + 1]) { tip = _rows[h].Cells[c]?.Tooltip; break; }
         }
         if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip ?? ""); }
-        if (h != _hover) { _hover = h; Invalidate(); Cursor = h >= 0 && RowActivated != null && _rows[h].Tag != null ? Cursors.Hand : Cursors.Default; }
+        if (h != _hover) { _hover = h; Invalidate(); Cursor = h >= 0 && Clickable(_rows[h]) ? Cursors.Hand : Cursors.Default; }
     }
 
     protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (_hover != -1) { _hover = -1; Invalidate(); } }
@@ -254,15 +286,26 @@ public sealed class CardList : Panel
     {
         base.OnMouseClick(e);
         var h = HitTest(e.Y);
-        if (h >= 0) RowActivated?.Invoke(_rows[h]);
+        if (h >= 0 && Clickable(_rows[h])) RowActivated(_rows[h]);
     }
 
     int[] ColumnX(int width)
     {
         var xs = new int[_cols.Length + 1];
-        int x = 18;
-        for (int i = 0; i < _cols.Length; i++) { xs[i] = x; x += _cols[i].width; }
-        xs[^1] = Math.Max(x, width - 12);
+        // La place restante est partagée entre les colonnes (les petites colonnes d'icône gardent leur taille).
+        const int left = 18, right = 34;      // à droite : la flèche des lignes cliquables
+        bool Fixed(int i) => _cols[i].width <= 64;
+        int total = 0, fixedW = 0;
+        for (int i = 0; i < _cols.Length; i++)
+            if (!_hidden.Contains(i)) { total += _cols[i].width; if (Fixed(i)) fixedW += _cols[i].width; }
+        float k = total > fixedW ? Math.Max(0.6f, (width - left - right - fixedW) / (float)(total - fixedW)) : 1;
+        float x = left;
+        for (int i = 0; i < _cols.Length; i++)
+        {
+            xs[i] = (int)x;
+            if (!_hidden.Contains(i)) x += Fixed(i) ? _cols[i].width : _cols[i].width * k;
+        }
+        xs[^1] = (int)x;
         return xs;
     }
 
@@ -277,7 +320,7 @@ public sealed class CardList : Panel
         const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
         // Zone vide : grand œil en filigrane (+ le message s'il n'y a aucune ligne)
-        int used = HeaderH + _rows.Sum(r => r.Section != null ? SectionH : RowHeight + Gap) + AutoScrollPosition.Y;
+        int used = HeaderH + RowsHeight + AutoScrollPosition.Y;
         int free = Height - Math.Max(used, HeaderH);
         if ((_rows.Count == 0 && Empty.Length > 0) || free > 230)
         {
@@ -297,42 +340,54 @@ public sealed class CardList : Panel
             var row = _rows[i];
             if (row.Section != null)
             {
-                if (y + SectionH > 0 && y < Height)
+                if (y + _sectionH > 0 && y < Height)
                 {
-                    Theme.FillRound(g, row.Accent, new RectangleF(4, y + 16, 8, 8), 4);
-                    TextRenderer.DrawText(g, row.Section, Theme.Section, new Rectangle(20, y + 8, w - 40, 24), Theme.Text, L);
+                    int mid = y + _sectionH - 16;
+                    Theme.FillRound(g, row.Accent, new RectangleF(4, mid - 4, 8, 8), 4);
+                    TextRenderer.DrawText(g, row.Section, Theme.Section, new Rectangle(20, mid - 12, w - 40, 24), Theme.Text, L);
                 }
-                y += SectionH;
+                y += _sectionH;
                 continue;
             }
-            if (y + RowHeight > 0 && y < Height)
+            if (y + _rowH > 0 && y < Height)
             {
-                var card = new RectangleF(0, y, w - 1, RowHeight);
-                Theme.FillRound(g, i == _hover ? Theme.SurfaceHi : Theme.Surface, card, 12);
+                var card = new RectangleF(0, y, w - 1, _rowH);
+                bool hover = i == _hover && (RowActivated == null || row.Tag != null);
+                Theme.FillRound(g, hover ? Theme.SurfaceHi : row.Strong ? Theme.SurfaceMe : Theme.Surface, card, 12);
                 if (row.Banner != null) AgentBanners.Draw(g, row.Banner, card, 12);
-                if (row.Accent != Color.Empty) Theme.FillRound(g, row.Accent, new RectangleF(6, y + 12, 4, RowHeight - 24), 2);
+                if (row.Strong)      // ta ligne : contour clair
+                    using (var outline = Theme.Round(new RectangleF(0.75f, y + 0.75f, w - 2.5f, _rowH - 1.5f), 12))
+                    using (var pen = new Pen(Theme.Alpha(Theme.Text, 150), 1.5f)) g.DrawPath(pen, outline);
+                if (row.Accent != Color.Empty) Theme.FillRound(g, row.Accent, new RectangleF(6, y + 10, 4, _rowH - 20), 2);
+                if (hover && Clickable(row))
+                    using (var pen = new Pen(Theme.Text, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    {
+                        float ax = w - 20, ay = y + _rowH / 2f;
+                        g.DrawLines(pen, new[] { new PointF(ax, ay - 5), new PointF(ax + 5, ay), new PointF(ax, ay + 5) });
+                    }
 
                 for (int c = 0; c < row.Cells.Length && c < _cols.Length; c++)
                 {
                     var cell = row.Cells[c];
-                    if (cell == null) continue;
-                    var r = new Rectangle(xs[c], y, xs[c + 1] - xs[c] - 10, RowHeight);
-                    DrawCell(g, cell, r, row.Strong, L);
+                    if (cell == null || _hidden.Contains(c)) continue;
+                    var r = new Rectangle(xs[c], y, xs[c + 1] - xs[c] - 10, _rowH);
+                    DrawCell(g, cell, r, row, L);
                 }
             }
-            y += RowHeight + Gap;
+            y += _rowH + _gap;
         }
 
         // En-tête collé en haut
         { var st = g.Save(); g.SetClip(new Rectangle(0, 0, w, HeaderH)); Backdrop.Fill(g, this); g.Restore(st); }
         for (int c = 0; c < _cols.Length; c++)
-            TextRenderer.DrawText(g, _cols[c].label.ToUpperInvariant(), Theme.SmallBold, new Rectangle(xs[c], 0, xs[c + 1] - xs[c], HeaderH - 6), Theme.Muted, L);
+            if (!_hidden.Contains(c)) TextRenderer.DrawText(g, _cols[c].label.ToUpperInvariant(), Theme.SmallBold, new Rectangle(xs[c], 0, xs[c + 1] - xs[c], HeaderH - 6), Theme.Muted, L);
     }
 
-    static void DrawCell(Graphics g, Cell cell, Rectangle r, bool strong, TextFormatFlags L)
+    static void DrawCell(Graphics g, Cell cell, Rectangle r, CardRow row, TextFormatFlags L)
     {
         var color = cell.Color ?? Theme.Text;
         int cy = r.Top + r.Height / 2;
+        var sub = row.Banner != null ? Theme.Mix(Theme.Muted, Theme.Text, 0.6f) : Theme.Muted;   // lisible sur la couleur de l'agent
 
         if (cell.Skins != null)
         {
@@ -355,16 +410,16 @@ public sealed class CardList : Panel
 
         if (cell.Icons != null)
         {
-            int x = r.X;
+            int x = r.X, size = Math.Min(cell.IconSize, r.Height - 6);
             foreach (var (agent, name, suffix) in cell.Icons)
             {
                 if (x > r.Right - 10) break;
                 var img = AgentIcons.Get(agent);
                 if (img != null)
                 {
-                    var ir = new Rectangle(x, cy - cell.IconSize / 2, cell.IconSize, cell.IconSize);
-                    using (var clip = Theme.Round(ir, cell.IconSize / 3f)) { g.SetClip(clip); g.DrawImage(img, ir); g.ResetClip(); }
-                    x += cell.IconSize + 5;
+                    var ir = new Rectangle(x, cy - size / 2, size, size);
+                    using (var clip = Theme.Round(ir, size / 3f)) { g.SetClip(clip); g.DrawImage(img, ir); g.ResetClip(); }
+                    x += size + 5;
                 }
                 else if (!string.IsNullOrEmpty(name))
                 {
@@ -385,14 +440,15 @@ public sealed class CardList : Panel
 
         if (cell.Pill && cell.Text.Length > 0 && cell.Text != "–")
         {
-            int py = cell.Sub != null ? cy - 9 : cy;
-            Theme.Pill(g, cell.Text, Theme.SmallBold, color, r.X, py);
+            bool tight = r.Height < 50;
+            int py = cell.Sub != null ? cy - 9 : cy, ph = tight ? 20 : 24;
+            Theme.Pill(g, cell.Text, Theme.SmallBold, color, r.X, py, ph);
             if (cell.Sub != null)
-                TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X + 4, py + 13, r.Width, 18), Theme.Muted, L);
+                TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X + 4, py + ph / 2 + 1, r.Width, tight ? 16 : 18), sub, L);
             return;
         }
 
-        var font = cell.Bold || strong ? Theme.BodyBold : Theme.Body;
+        var font = cell.Bold || row.Strong ? Theme.BodyBold : Theme.Body;
         var badges = new List<(string text, Color color, bool link)>();
         if (cell.Badge != null) badges.Add((cell.Badge, cell.BadgeColor, true));
         if (cell.Badge2 != null) badges.Add((cell.Badge2, cell.Badge2Color, false));
@@ -402,7 +458,7 @@ public sealed class CardList : Panel
         if (cell.Sub != null)
         {
             TextRenderer.DrawText(g, cell.Text, font, new Rectangle(r.X, cy - 19, textW, 20), color, L);
-            TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X, cy + 1, r.Width, 18), Theme.Muted, L);
+            TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X, cy + 1, r.Width, 18), sub, L);
         }
         else TextRenderer.DrawText(g, cell.Text, font, new Rectangle(r.X, r.Y, textW, r.Height), color, L);
         int bx = r.X + textW + 8;
@@ -524,62 +580,94 @@ public sealed class NavButton : Control
     }
 }
 
-/// <summary>Interrupteur à glisser (remplace une case à cocher), avec une courte animation.</summary>
-public sealed class Toggle : Control
+/// <summary>
+/// Ligne de Réglages : titre, explication courte et, à droite, un interrupteur ou des contrôles (boutons, pastilles).
+/// Avec un interrupteur, toute la ligne est cliquable.
+/// </summary>
+public sealed class SettingRow : Control
 {
-    bool _checked, _hover;
+    public const int CardH = 58, Gap = 6;
+    readonly Action<bool> _changed;               // null = pas d'interrupteur
+    readonly Control _right;
+    bool _on, _hover;
     float _pos;                                   // 0 = éteint, 1 = allumé
     readonly System.Windows.Forms.Timer _anim = new() { Interval = 15 };
-    public event EventHandler CheckedChanged;
+    string _sub = "";
+    Color _subColor = Theme.Muted;
 
-    public bool Checked
+    public string Sub { get => _sub; set { _sub = value ?? ""; Invalidate(); } }
+    public Color SubColor { get => _subColor; set { _subColor = value; Invalidate(); } }
+
+    SettingRow(string title, string sub)
     {
-        get => _checked;
-        set { if (_checked == value) return; _checked = value; _anim.Start(); CheckedChanged?.Invoke(this, EventArgs.Empty); }
+        Text = title; _sub = sub; Dock = DockStyle.Top; Height = CardH + Gap;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
     }
 
-    public Toggle()
+    /// <summary>Ligne avec interrupteur.</summary>
+    public SettingRow(string title, string sub, bool on, Action<bool> changed) : this(title, sub)
     {
-        Font = Theme.Body; Cursor = Cursors.Hand; BackColor = Theme.Bg;
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        _on = on; _pos = on ? 1 : 0; _changed = changed; Cursor = Cursors.Hand;
         _anim.Tick += (_, _) =>
         {
-            float target = _checked ? 1 : 0;
+            float target = _on ? 1 : 0;
             _pos += Math.Sign(target - _pos) * 0.2f;
             if (Math.Abs(_pos - target) < 0.2f) { _pos = target; _anim.Stop(); }
             Invalidate();
         };
-        Height = 30;
     }
 
-    /// <summary>État initial sans animation ni événement.</summary>
-    public bool Initial { set { _checked = value; _pos = value ? 1 : 0; Invalidate(); } }
-
-    protected override void OnTextChanged(EventArgs e)
+    /// <summary>Ligne avec un ou plusieurs contrôles à droite.</summary>
+    public SettingRow(string title, string sub, params Control[] right) : this(title, sub)
     {
-        base.OnTextChanged(e);
-        Width = 56 + TextRenderer.MeasureText(Text, Font).Width + 4;
+        if (right.Length == 0) return;
+        if (right.Length == 1) _right = right[0];
+        else
+        {
+            _right = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = Padding.Empty };
+            foreach (var c in right) { c.Margin = new Padding(8, 0, 0, 0); _right.Controls.Add(c); }
+        }
+        if (_right is FlowLayoutPanel f) f.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _right.SizeChanged += (_, _) => PlaceRight();
+        Controls.Add(_right);
     }
 
-    protected override void OnClick(EventArgs e) { base.OnClick(e); Checked = !Checked; }
+    protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); PlaceRight(); }
+
+    void PlaceRight()
+    {
+        if (_right != null) _right.Location = new Point(Width - 18 - _right.Width, (CardH - _right.Height) / 2);
+    }
+
+    protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
+        if (_changed == null) return;
+        _on = !_on; _anim.Start(); _changed(_on);
+    }
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); }
-
-    static Color Mix(Color a, Color b, float k) => Color.FromArgb(
-        (int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         Backdrop.Fill(g, this);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var track = new RectangleF(1, (Height - 22) / 2f, 42, 22);
-        var off = _hover ? Theme.SurfaceHi : Theme.Border;
-        Theme.FillRound(g, Mix(off, Theme.Red, _pos), track, 11);
-        float kx = track.X + 3 + _pos * (track.Width - 22);
-        using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, kx, track.Y + 3, 16, 16);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(54, 0, Width - 54, Height), _checked ? Theme.Text : Theme.Muted,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        bool hover = _hover && _changed != null;
+        Theme.FillRound(g, hover ? Theme.SurfaceHi : Theme.Surface, new RectangleF(0, 0, Width - 1, CardH), 12);
+
+        int right = _right != null ? _right.Left - 12 : _changed != null ? Width - 76 : Width - 18;
+        const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        bool two = _sub.Length > 0;
+        TextRenderer.DrawText(g, Text, Theme.BodyBold, new Rectangle(18, two ? 9 : 0, right - 18, two ? 21 : CardH), Theme.Text, L);
+        if (two) TextRenderer.DrawText(g, _sub, Theme.Body, new Rectangle(18, 30, right - 18, 20), _subColor, L);
+
+        if (_changed == null) return;
+        var track = new RectangleF(Width - 60, (CardH - 22) / 2f, 42, 22);
+        Theme.FillRound(g, Theme.Mix(Theme.Hover2, Theme.Win, _pos), track, 11);
+        using var b = new SolidBrush(Color.White);
+        g.FillEllipse(b, track.X + 3 + _pos * 20, track.Y + 3, 16, 16);
     }
 
     protected override void Dispose(bool disposing)
@@ -589,12 +677,58 @@ public sealed class Toggle : Control
     }
 }
 
+/// <summary>Page défilante qui reste où elle est quand un bouton prend le focus (sinon elle saute toute seule).</summary>
+public sealed class ScrollPage : Panel
+{
+    public ScrollPage() { AutoScroll = true; }
+    // le décor de fond ne défile pas : on redessine tout
+    protected override void OnScroll(ScrollEventArgs e) { base.OnScroll(e); Invalidate(true); }
+    protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(true); }
+    protected override Point ScrollToControl(Control activeControl) => DisplayRectangle.Location;
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.SetWindowTheme(Handle, "DarkMode_Explorer", null); }
+}
+
+/// <summary>Tuiles réparties en colonnes de même largeur, sur toute la largeur disponible.</summary>
+public sealed class TileGrid : Panel
+{
+    readonly int _columns;
+    const int Space = 12;
+
+    public TileGrid(int columns, params StatTile[] tiles)
+    {
+        _columns = columns; Dock = DockStyle.Top; BackColor = Theme.Bg;
+        Controls.AddRange(tiles);
+        Height = 6 + (tiles.Length + columns - 1) / columns * (StatTile.TileH + Space);
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        float w = (ClientSize.Width - Space * (_columns - 1)) / (float)_columns;
+        if (w <= 0) return;
+        for (int i = 0; i < Controls.Count; i++)
+        {
+            int col = i % _columns, x = (int)(col * (w + Space));
+            Controls[i].SetBounds(x, 6 + i / _columns * (StatTile.TileH + Space), (int)((col + 1) * (w + Space)) - Space - x, StatTile.TileH);
+        }
+    }
+}
+
 /// <summary>Sélecteur en pastilles (remplace une liste déroulante Windows).</summary>
 public sealed class ChipBar : FlowLayoutPanel
 {
     public event Action<int> Changed;
     public int Selected { get; private set; }
     readonly List<Chip> _chips = new();
+
+    /// <summary>Pastilles indépendantes : chacune s'allume et s'éteint seule.</summary>
+    public static ChipBar Multi(string[] options, Func<int, bool> isOn, Action<int, bool> toggled)
+    {
+        var bar = new ChipBar(options) { _toggled = toggled };
+        for (int i = 0; i < options.Length; i++) bar._chips[i].Active = isOn(i);
+        return bar;
+    }
+    Action<int, bool> _toggled;
 
     public ChipBar(params string[] options)
     {
@@ -611,6 +745,7 @@ public sealed class ChipBar : FlowLayoutPanel
 
     public void Select(int index)
     {
+        if (_toggled != null) { var c = _chips[index]; c.Active = !c.Active; _toggled(index, c.Active); return; }
         if (index == Selected) return;
         Selected = index;
         for (int i = 0; i < _chips.Count; i++) _chips[i].Active = i == index;
@@ -635,9 +770,9 @@ public sealed class ChipBar : FlowLayoutPanel
             Backdrop.Fill(g, this);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            if (_active) Theme.FillRound(g, Theme.Alpha(Theme.Red, 46), r, 15);
+            if (_active) Theme.FillRound(g, Theme.Alpha(Theme.Win, 46), r, 15);
             else Theme.FillRound(g, _hover ? Theme.SurfaceHi : Theme.Surface, r, 15);
-            if (_active) using (var p = Theme.Round(r, 15)) using (var pen = new Pen(Theme.Red, 1.2f)) g.DrawPath(pen, p);
+            if (_active) using (var p = Theme.Round(r, 15)) using (var pen = new Pen(Theme.Win, 1.2f)) g.DrawPath(pen, p);
             TextRenderer.DrawText(g, Text, Font, ClientRectangle, _active ? Theme.Text : _hover ? Theme.Text : Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
@@ -652,12 +787,13 @@ public sealed class StatTile : Control
     public string Sub { get; set; } = "";
     public Color ValueColor { get; set; } = Theme.Text;
     public string IconAgent { get; set; }
+    public const int TileH = 96;
 
-    public StatTile(string label, int width = 190)
+    public StatTile(string label)
     {
         Label = label;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Size = new Size(width, 104); Margin = new Padding(0, 0, 12, 12);
+        Height = TileH;
     }
 
     public void Set(string value, string sub = "", Color? color = null)
@@ -672,7 +808,7 @@ public sealed class StatTile : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         Theme.FillRound(g, Theme.Surface, new RectangleF(0, 0, Width - 1, Height - 1), 16);
-        Theme.FillRound(g, ValueColor == Theme.Text ? Theme.Red : ValueColor, new RectangleF(18, 19, 6, 6), 3);
+        Theme.FillRound(g, ValueColor == Theme.Text ? Theme.Muted : ValueColor, new RectangleF(18, 19, 6, 6), 3);
         TextRenderer.DrawText(g, Label, Theme.SmallBold, new Rectangle(30, 12, Width - 40, 20), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         int vx = 16;
         var icon = AgentIcons.Get(IconAgent);
@@ -682,16 +818,18 @@ public sealed class StatTile : Control
             using (var clip = Theme.Round(ir, 10)) { g.SetClip(clip); g.DrawImage(icon, ir); g.ResetClip(); }
             vx = 58;
         }
-        TextRenderer.DrawText(g, Value, Theme.Big, new Rectangle(vx, 34, Width - vx - 8, 42), ValueColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        // une valeur trop longue pour la tuile (« Ascendant 3 ») passe en plus petit au lieu d'être coupée
+        var font = TextRenderer.MeasureText(g, Value, Theme.Big).Width > Width - vx - 8 ? Theme.Title : Theme.Big;
+        TextRenderer.DrawText(g, Value, font, new Rectangle(vx, 34, Width - vx - 8, 42), ValueColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         TextRenderer.DrawText(g, Sub, Theme.Small, new Rectangle(18, 76, Width - 26, 18), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
     }
 }
 
-/// <summary>Bouton arrondi rouge.</summary>
+/// <summary>Bouton arrondi : vert pour l'action principale, gris sinon.</summary>
 public sealed class VButton : Control
 {
     bool _hover;
-    /// <summary>Bouton secondaire (gris) au lieu de rouge.</summary>
+    /// <summary>Bouton secondaire (gris) au lieu de vert.</summary>
     public bool Secondary;
     public VButton(string text)
     {
@@ -708,9 +846,9 @@ public sealed class VButton : Control
         var pb = Parent?.BackColor ?? Theme.Bg;
         if (pb.A < 255 || pb == Theme.Bg) Backdrop.Fill(g, this); else g.Clear(pb);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var c = !Enabled ? Theme.Border : Secondary ? (_hover ? Theme.Hover2 : Theme.Surface) : _hover ? Color.FromArgb(255, 100, 112) : Theme.Red;
+        var c = !Enabled ? Theme.Border : Secondary ? (_hover ? Theme.Border2 : Theme.Hover2) : _hover ? Color.FromArgb(110, 232, 203) : Theme.Win;
         Theme.FillRound(g, c, new RectangleF(0, 0, Width - 1, Height - 1), 16);
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(g, Text, Font, ClientRectangle, !Enabled ? Theme.Muted : Secondary ? Color.White : Theme.Bg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
 
@@ -766,6 +904,8 @@ public static class Backdrop
     /// <summary>Peint le fond sous un contrôle : le décor si le contrôle est dans la fenêtre principale, sinon la couleur unie.</summary>
     public static void Fill(Graphics g, Control c)
     {
+        for (var p = c.Parent; p != null; p = p.Parent)
+            if (p is SettingRow) { g.Clear(Theme.Surface); return; }     // bouton ou pastille posé sur une ligne de Réglages
         var f = Host;
         if (f == null || f.IsDisposed || c.FindForm() != f || !c.IsHandleCreated) { g.Clear(Theme.Bg); return; }
         var bmp = For(f.ClientSize);
@@ -784,8 +924,6 @@ public static class Backdrop
         return _bmp;
     }
 
-    static Color Mix(Color a, Color b, float k) => Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k));
-
     static Bitmap Render(Size s)
     {
         int w = s.Width, h = s.Height;
@@ -794,7 +932,7 @@ public static class Backdrop
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         // 1. dégradé : bleu nuit un peu plus clair en haut
-        using (var lg = new LinearGradientBrush(new Rectangle(0, 0, w, h + 1), Mix(Theme.Bg, Color.FromArgb(40, 62, 82), 0.45f), Theme.Bg, 90f))
+        using (var lg = new LinearGradientBrush(new Rectangle(0, 0, w, h + 1), Theme.Mix(Theme.Bg, Color.FromArgb(40, 62, 82), 0.45f), Theme.Bg, 90f))
         {
             lg.SetBlendTriangularShape(0f, 1f);
             lg.Blend = new Blend { Positions = new[] { 0f, 0.55f, 1f }, Factors = new[] { 0f, 1f, 1f } };

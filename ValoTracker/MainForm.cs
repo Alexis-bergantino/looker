@@ -29,12 +29,14 @@ public sealed class MainForm : Form
 
     // Partie en cours
     readonly Label _liveTitle = Heading("Pas de partie en cours");
-    readonly CardList _finished = new(("#", 54), ("", 60), ("Joueur", 250), ("K / D / A", 140), ("ACS", 90), ("ADR", 80), ("HS %", 70), ("Rang", 150)) { Visible = false };
-    readonly CardList _live = new(("", 60), ("Joueur", 220), ("Rang actuel", 140), ("Pic", 120), ("Win rate", 110), ("Top 3 agents", 200), ("Skins", 300)) { RowHeight = 60 };
+    readonly CardList _finished = new(("#", 54), ("", 60), ("Joueur", 250), ("K / D / A", 140), ("ACS", 90), ("ADR", 80), ("HS %", 70), ("Rang", 150)) { Visible = false, FitRows = true };
+    readonly CardList _live = new(("", 60), ("Joueur", 250), ("Rang actuel", 110), ("Pic", 110), ("Win rate", 95), ("Top 3 agents", 195), ("Skins", 300)) { RowHeight = 60, FitRows = true };
+    /// <summary>Colonnes de « Partie en cours » qu'on peut cacher : identifiant, nom, position dans la liste.</summary>
+    static readonly (string id, string name, int index)[] LiveColumns = { ("peak", "Pic", 3), ("winrate", "Win rate", 4), ("agents", "Top 3 agents", 5), ("skins", "Skins", 6) };
 
     // 10 dernières
-    readonly StatTile _tRank = new("Rang actuel", 230), _tWins = new("Victoires"), _tKd = new("K/D"), _tKda = new("K / D / A moyens", 220),
-        _tAcs = new("ACS moyen"), _tAdr = new("ADR moyen"), _tHs = new("Headshots"), _tAgent = new("Agent favori", 230);
+    readonly StatTile _tRank = new("Rang actuel"), _tWins = new("Victoires"), _tKd = new("K/D"), _tKda = new("K / D / A moyens"),
+        _tAcs = new("ACS moyen"), _tAdr = new("ADR moyen"), _tHs = new("Headshots"), _tAgent = new("Agent favori");
     readonly CardList _last10 = MatchList();
 
     // Historique
@@ -45,7 +47,7 @@ public sealed class MainForm : Form
     // Joueurs
     readonly TextBox _search = new() { Width = 280, PlaceholderText = "Rechercher un joueur…", BackColor = Theme.Surface, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body };
     // Progression
-    readonly StatTile _pRank = new("Rang actuel", 230), _pDelta = new("RR sur la période", 210), _pRecord = new("Bilan classé", 190), _pBest = new("Meilleur rang atteint", 230);
+    readonly StatTile _pRank = new("Rang actuel"), _pDelta = new("RR sur la période"), _pRecord = new("Bilan classé"), _pBest = new("Meilleur rang atteint");
     readonly RrChart _chart = new();
 
     // Cartes
@@ -56,9 +58,9 @@ public sealed class MainForm : Form
     readonly CardList _people = new(("Joueur", 240), ("Parties", 80), ("Avec moi", 120), ("Contre moi", 120), ("Win rate", 110), ("K/D", 80), ("ACS", 80), ("HS %", 70));
 
     bool _quitting;
-    readonly Label _updateLabel = new() { AutoSize = true, ForeColor = Theme.Muted, Font = Theme.Body };
-    readonly VButton _updateBtn = new("Rechercher une mise à jour");
-    readonly VButton _releasesBtn = new("Ouvrir la page GitHub");
+    SettingRow _updateRow, _serverRow;
+    readonly VButton _updateBtn = new("Rechercher une mise à jour") { Secondary = true };
+    readonly VButton _releasesBtn = new("Ouvrir la page GitHub") { Secondary = true };
     Updater.Result _update;
 
     async Task UpdateClickAsync()
@@ -68,12 +70,12 @@ public sealed class MainForm : Form
         {
             if (_update?.State != Updater.State.Available)
             {
-                _updateLabel.Text = "Vérification sur GitHub…";
+                _updateRow.Sub = "Vérification sur GitHub…";
                 ShowUpdate(await Updater.CheckAsync());
             }
             if (_update?.State == Updater.State.Available) await OfferUpdateAsync();
         }
-        catch (Exception ex) { _updateLabel.Text = "Mise à jour impossible : " + ex.Message; }
+        catch (Exception ex) { _updateRow.Sub = "Mise à jour impossible : " + ex.Message; }
         finally { if (!IsDisposed) _updateBtn.Enabled = true; }
     }
 
@@ -83,7 +85,7 @@ public sealed class MainForm : Form
         using var dlg = new UpdateDialog(_update, Icon);
         dlg.ShowDialog(this);
         if (!dlg.UpdateNow) return;
-        await Updater.DownloadAndInstallAsync(_update, s => { _updateLabel.Text = s; _status.Text = s; });
+        await Updater.DownloadAndInstallAsync(_update, s => { _updateRow.Sub = s; _status.Text = s; });
         _quitting = true;
         Close();
     }
@@ -96,13 +98,13 @@ public sealed class MainForm : Form
             _t.Store.Config.LastUpdateCheck = DateTime.UtcNow;
             _t.Store.SaveConfig();
         }
-        _updateLabel.Text = r.Message;
-        _updateLabel.ForeColor = r.State == Updater.State.Available ? Theme.Win : r.State == Updater.State.UpToDate ? Theme.Text : Theme.Muted;
+        _updateRow.Sub = r.Message;
+        _updateRow.SubColor = r.State == Updater.State.Available ? Theme.Win : r.State == Updater.State.UpToDate ? Theme.Text : Theme.Muted;
         _updateBtn.Text = r.State == Updater.State.Available ? $"Installer la version {r.Latest}" : "Rechercher une mise à jour";
+        _updateBtn.Secondary = r.State != Updater.State.Available;
         _updateBtn.Width = TextRenderer.MeasureText(_updateBtn.Text, _updateBtn.Font).Width + 36;
         _releasesBtn.Visible = r.State is Updater.State.Private or Updater.State.Error;
     }
-    readonly Label _serverLabel = new() { AutoSize = true, ForeColor = Theme.Text, Font = Theme.BodyBold };
     public bool SplashEnabled => _t.Store.Config.ShowSplash;
 
     public MainForm()
@@ -117,6 +119,7 @@ public sealed class MainForm : Form
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
         Icon = Brand.AppIcon;
         StartPosition = FormStartPosition.CenterScreen;
+        RestoreWindow();
         if (TestMode) { StartPosition = FormStartPosition.Manual; Location = new Point(-4000, -4000); }
 
         Controls.Add(_content);
@@ -136,7 +139,7 @@ public sealed class MainForm : Form
         _live.Empty = "En attente d'une partie…";
         MakeSeeThrough(this);
         var pageArg = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--page="));
-        ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi >= 0 && pi < _pages.Count ? pi : 0);
+        ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi >= 0 && pi < _pages.Count ? pi : Math.Clamp(_t.Store.Config.StartPage, 0, _pages.Count - 2));   // jamais Réglages
 
         _tray.Icon = Brand.AppIcon;
         _tray.Text = "Looker";
@@ -203,6 +206,7 @@ public sealed class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        _shown = true;
         // Une fois l'interface affichée, on rend au système la mémoire du démarrage.
         BeginInvoke(new Action(Theme.TrimMemory));
         if (!TestMode && _t.Store.Config.DailyUpdateCheck && (DateTime.UtcNow - _t.Store.Config.LastUpdateCheck).TotalHours >= 24)
@@ -244,6 +248,33 @@ public sealed class MainForm : Form
         }
     }
 
+    // ---------- Place de la fenêtre ----------
+
+    bool _maximized;
+
+    void RestoreWindow()
+    {
+        var w = _t.Store.Config.Window;
+        if (!_t.Store.Config.KeepWindow || w == null) return;
+        var r = new Rectangle(w.X, w.Y, Math.Max(w.Width, MinimumSize.Width), Math.Max(w.Height, MinimumSize.Height));
+        // écran débranché depuis : on garde la position par défaut
+        var title = new Rectangle(r.X, r.Y, r.Width, 40);
+        if (!Screen.AllScreens.Any(s => Rectangle.Intersect(s.WorkingArea, title) is { Width: > 120, Height: > 20 })) return;
+        StartPosition = FormStartPosition.Manual;
+        Bounds = r;
+        if (w.Maximized) { _maximized = true; WindowState = FormWindowState.Maximized; }
+    }
+
+    void SaveWindow()
+    {
+        if (TestMode || !_t.Store.Config.KeepWindow || !_shown) return;
+        var r = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        _t.Store.Config.Window = new WindowPlace { X = r.X, Y = r.Y, Width = r.Width, Height = r.Height, Maximized = _maximized };
+        try { _t.Store.SaveConfig(); } catch (Exception ex) { Store.Log("fenêtre : " + ex.Message); }
+    }
+
+    bool _shown;
+
     async Task DailyUpdateCheckAsync()
     {
         try
@@ -260,12 +291,13 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             Store.Log("mise à jour : " + ex.Message);
-            if (!IsDisposed) _status.Text = _updateLabel.Text = "Mise à jour impossible : " + ex.Message;
+            if (!IsDisposed) _status.Text = _updateRow.Sub = "Mise à jour impossible : " + ex.Message;
         }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        SaveWindow();
         if (!_quitting && _t.Store.Config.MinimizeToTray && e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
@@ -281,13 +313,19 @@ public sealed class MainForm : Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        if (WindowState == FormWindowState.Minimized) Theme.TrimMemory();
-        else Invalidate(true);   // le décor de fond suit la taille de la fenêtre
+        if (WindowState == FormWindowState.Minimized) { Theme.TrimMemory(); return; }
+        _maximized = WindowState == FormWindowState.Maximized;
+        Invalidate(true);   // le décor de fond suit la taille de la fenêtre
     }
 
     public void ShowFromOtherInstance() => Ui(RestoreFromTray);
 
-    void RestoreFromTray() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+    void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = _maximized ? FormWindowState.Maximized : FormWindowState.Normal;
+        Activate();
+    }
 
     void Ui(Action a)
     {
@@ -353,40 +391,43 @@ public sealed class MainForm : Form
     static Panel Spacer(int h) => new() { Dock = DockStyle.Top, Height = h, BackColor = Theme.Bg };
 
     /// <summary>Empile des contrôles de haut en bas (le dernier remplit l'espace restant).</summary>
-    static Panel Stack(params Control[] items)
+    static Panel Stack(params Control[] items) => Stack(new Panel(), items);
+
+    static Panel Stack(Panel p, params Control[] items)
     {
-        var p = new Panel { BackColor = Theme.Bg };
+        p.BackColor = Theme.Bg;
         for (int i = items.Length - 1; i >= 0; i--) p.Controls.Add(items[i]);
         return p;
     }
 
     Control LivePage()
     {
-        _live.RowActivated += r => { if (r.Tag is LivePlayer p && (p.IsMe || !p.Incognito)) OpenSheet(p.Puuid, p.Name); };
+        _live.RowActivated += r => { if (r.Tag is LivePlayer p) OpenSheet(p.Puuid, p.Name); };
         _finished.RowActivated += r => { if (r.Tag is ValueTuple<string, string> t) OpenSheet(t.Item1, t.Item2); };
         return Stack(_liveTitle, Spacer(6), _finished, _live);
     }
 
+    /// <summary>De quoi ouvrir la fiche d'un joueur, ou null s'il est masqué (la ligne n'est alors pas cliquable).</summary>
+    object SheetTag(string puuid, string name) =>
+        puuid == null || (puuid != _t.Me && _t.Store.Players.TryGetValue(puuid, out var k) && k.Incognito) ? null : (puuid, name);
+
     void OpenSheet(string puuid, string name)
     {
-        if (puuid == null) return;
-        if (puuid != _t.Me && _t.Store.Players.TryGetValue(puuid, out var k) && k.Incognito) return; // on respecte le mode masqué
+        if (SheetTag(puuid, name) == null) return; // on respecte le mode masqué
         using var f = new PlayerSheet(_t, puuid, string.IsNullOrEmpty(name) || name == "#" ? "Joueur" : name, Icon);
         f.ShowDialog(this);
     }
 
     Control Last10Page()
     {
-        var tiles = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
-        tiles.Controls.AddRange(new Control[] { _tRank, _tWins, _tKd, _tKda, _tAcs, _tAdr, _tHs, _tAgent });
+        var tiles = new TileGrid(4, _tRank, _tWins, _tKd, _tKda, _tAcs, _tAdr, _tHs, _tAgent);
         _last10.RowActivated += r => { if (r.Tag is MatchRecord m) ShowScoreboard(m); };
-        return Stack(Heading("Mes 10 dernières parties"), Spacer(6), tiles, Spacer(6), _last10);
+        return Stack(Heading("Mes 10 dernières parties"), Spacer(6), tiles, _last10);
     }
 
     Control ProgressPage()
     {
-        var tiles = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, BackColor = Theme.Bg, Padding = new Padding(0, 6, 0, 0) };
-        tiles.Controls.AddRange(new Control[] { _pRank, _pDelta, _pRecord, _pBest });
+        var tiles = new TileGrid(4, _pRank, _pDelta, _pRecord, _pBest);
         _chart.MapName = m => _t.Store.Map(m);
         _chart.ResultOf = RankedResult;
         var chartBox = new Panel { BackColor = Theme.Bg, Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
@@ -406,7 +447,7 @@ public sealed class MainForm : Form
     {
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Bg, WrapContents = false };
         _modes.Changed += _ => RefreshHistory();
-        var sync = new VButton("Actualiser") { Margin = new Padding(8, 3, 0, 0) };
+        var sync = new VButton("Actualiser") { Secondary = true, Margin = new Padding(8, 3, 0, 0) };
         sync.Click += async (_, _) =>
         {
             if (!_t.Api.Connected) { _status.Text = "Lance Valorant pour récupérer l'historique."; return; }
@@ -435,71 +476,67 @@ public sealed class MainForm : Form
     Control SettingsPage()
     {
         var cfg = _t.Store.Config;
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Bg, Padding = new Padding(0, 10, 0, 0) };
+        SettingRow Switch(string title, string sub, bool on, Action<bool> set) => new(title, sub, on, v => { set(v); _t.Store.SaveConfig(); });
+        static Label Group(string text) => new()
+        {
+            Text = text, Font = Theme.Section, ForeColor = Theme.Text, Dock = DockStyle.Top, Height = 40, TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(0, 0, 0, 8)
+        };
 
-        _serverLabel.Margin = new Padding(0, 4, 0, 0);
-        flow.Controls.Add(_serverLabel);
+        foreach (var c in LiveColumns) _live.ShowColumn(c.index, cfg.ShowsColumn(c.id));
+        cfg.HiddenLiveColumns ??= new();
+        var columns = ChipBar.Multi(LiveColumns.Select(c => c.name).ToArray(), i => cfg.ShowsColumn(LiveColumns[i].id), (i, on) =>
+        {
+            if (on) cfg.HiddenLiveColumns.Remove(LiveColumns[i].id); else cfg.HiddenLiveColumns.Add(LiveColumns[i].id);
+            _live.ShowColumn(LiveColumns[i].index, on);
+            _t.Store.SaveConfig();
+        });
 
-        var ranks = new Toggle { Text = "Afficher le rang, le win rate et les agents des autres joueurs en partie (jamais pour les joueurs masqués)", AutoSize = true, Initial = cfg.ShowLiveRanks, Margin = new Padding(0, 18, 0, 0) };
-        ranks.CheckedChanged += (_, _) => { cfg.ShowLiveRanks = ranks.Checked; _t.Store.SaveConfig(); };
-        flow.Controls.Add(ranks);
+        var start = new ChipBar("En cours", "10 dernières", "Progression", "Cartes", "Historique", "Joueurs");
+        start.Select(Math.Clamp(cfg.StartPage, 0, 5));
+        start.Changed += i => { cfg.StartPage = i; _t.Store.SaveConfig(); };
 
-        var tray = new Toggle { Text = "Fermer la fenêtre = réduire dans la zone de notification", AutoSize = true, Initial = cfg.MinimizeToTray, Margin = new Padding(0, 10, 0, 0) };
-        tray.CheckedChanged += (_, _) => { cfg.MinimizeToTray = tray.Checked; _t.Store.SaveConfig(); };
-        flow.Controls.Add(tray);
-
-        var auto = new Toggle { Text = "Ouvrir Looker automatiquement quand Valorant se lance", AutoSize = true, Initial = cfg.OpenWithValorant, Margin = new Padding(0, 10, 0, 0) };
-        auto.CheckedChanged += (_, _) => { cfg.OpenWithValorant = auto.Checked; _t.Store.SaveConfig(); AutoStart.Set(auto.Checked); };
-        flow.Controls.Add(auto);
-        flow.Controls.Add(new Label { Text = "Looker démarre caché avec Windows et ne s'affiche qu'au lancement de Valorant. En attendant, il ne fait qu'un petit test toutes les 15 s.", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(18, 2, 0, 0) });
-
-        var recap = new Toggle { Text = "Afficher un récap de session quand Valorant se ferme", AutoSize = true, Initial = cfg.SessionRecap, Margin = new Padding(0, 10, 0, 0) };
-        recap.CheckedChanged += (_, _) => { cfg.SessionRecap = recap.Checked; _t.Store.SaveConfig(); };
-        flow.Controls.Add(recap);
-
-        var splash = new Toggle { Text = "Jouer l'animation d'ouverture", AutoSize = true, Initial = cfg.ShowSplash, Margin = new Padding(0, 10, 0, 0) };
-        splash.CheckedChanged += (_, _) => { cfg.ShowSplash = splash.Checked; _t.Store.SaveConfig(); };
-        flow.Controls.Add(splash);
-
-        flow.Controls.Add(new Label { Text = "MISES À JOUR", Font = Theme.Section, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 24, 0, 6) });
-        _updateLabel.Text = $"Version installée : {Updater.Current}";
-        var daily = new Toggle { Text = "Vérifier chaque jour s'il existe une nouvelle version et me la proposer", Initial = cfg.DailyUpdateCheck, Margin = new Padding(0, 0, 0, 6) };
-        daily.CheckedChanged += (_, _) => { cfg.DailyUpdateCheck = daily.Checked; _t.Store.SaveConfig(); };
-        flow.Controls.Add(daily);
-        flow.Controls.Add(_updateLabel);
-        var updRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 8, 0, 0) };
         _updateBtn.Click += async (_, _) => await UpdateClickAsync();
         _releasesBtn.Click += (_, _) => Updater.OpenReleasesPage();
         _releasesBtn.Visible = false;
-        _releasesBtn.Margin = new Padding(10, 0, 0, 0);
-        updRow.Controls.Add(_updateBtn);
-        updRow.Controls.Add(_releasesBtn);
-        flow.Controls.Add(updRow);
+        _updateRow = new SettingRow("Version de Looker", $"Version installée : {Updater.Current}", _releasesBtn, _updateBtn);
+        _serverRow = new SettingRow("Serveur", "");
 
-        var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Bg, Margin = new Padding(0, 20, 0, 0) };
-        var quit = new VButton("Quitter Looker") { Secondary = true, Margin = new Padding(0, 0, 10, 0) };
-        quit.Click += (_, _) => { _quitting = true; Close(); };
-        actions.Controls.Add(quit);
-
-        var open = new VButton("Ouvrir le dossier des données") { Secondary = true, Margin = Padding.Empty };
+        var open = new VButton("Ouvrir le dossier") { Secondary = true };
         open.Click += (_, _) => Process.Start(new ProcessStartInfo(Store.Dir) { UseShellExecute = true });
-        actions.Controls.Add(open);
-        flow.Controls.Add(actions);
+        var quit = new VButton("Quitter Looker") { Secondary = true };
+        quit.Click += (_, _) => { _quitting = true; Close(); };
 
-        // Avertissement : hauteur calculée d'après le texte (un Label auto-dimensionné coupait la dernière ligne)
-        const string disclaimer = "Looker lit les données que le client Riot déjà connecté sur ce PC met à disposition en local. " +
-                   "Il ne demande aucun identifiant, ne lit pas la mémoire du jeu et n'envoie tes données nulle part : " +
-                   "tout reste dans le dossier des données. Outil non officiel, non approuvé par Riot Games.";
-        var textSize = TextRenderer.MeasureText(disclaimer, Theme.Body, new Size(760, 0), TextFormatFlags.WordBreak);
-        flow.Controls.Add(new Label
+        var rows = new Control[]
         {
-            AutoSize = false, Size = new Size(770, textSize.Height + 8), ForeColor = Theme.Muted, Font = Theme.Body, Margin = new Padding(0, 24, 0, 16),
-            Text = disclaimer
-        });
-        // Page défilante : tout le texte reste lisible même sur une petite fenêtre
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Bg, Padding = new Padding(0, 0, 0, 24) };
-        scroll.HandleCreated += (_, _) => Theme.SetWindowTheme(scroll.Handle, "DarkMode_Explorer", null);
-        scroll.Controls.Add(flow);
+            Group("EN PARTIE"),
+            Switch("Stats des autres joueurs", "Rang, win rate et agents. Jamais pour les joueurs masqués.", cfg.ShowLiveRanks, v => cfg.ShowLiveRanks = v),
+            new SettingRow("Colonnes affichées", "Dans l'onglet Partie en cours.", columns),
+            Group("DÉMARRAGE"),
+            Switch("Ouvrir avec Valorant", "Looker démarre caché avec Windows et s'affiche quand Valorant se lance.", cfg.OpenWithValorant, v => { cfg.OpenWithValorant = v; AutoStart.Set(v); }),
+            Switch("Animation d'ouverture", "L'œil Looker au lancement. Un clic la passe.", cfg.ShowSplash, v => cfg.ShowSplash = v),
+            new SettingRow("Onglet d'ouverture", "Affiché au lancement.", start),
+            Group("FENÊTRE"),
+            Switch("Garder la taille et la position", "Looker se rouvre là où tu l'as laissé.", cfg.KeepWindow, v => cfg.KeepWindow = v),
+            Switch("La croix réduit Looker", "Il reste près de l'horloge au lieu de se fermer.", cfg.MinimizeToTray, v => cfg.MinimizeToTray = v),
+            Group("NOTIFICATIONS"),
+            Switch("Récap de session", "Victoires, RR et meilleure partie quand Valorant se ferme.", cfg.SessionRecap, v => cfg.SessionRecap = v),
+            Group("MISES À JOUR"),
+            Switch("Vérifier chaque jour", "Looker te propose les nouvelles versions.", cfg.DailyUpdateCheck, v => cfg.DailyUpdateCheck = v),
+            _updateRow,
+            Group("DONNÉES"),
+            _serverRow,
+            new SettingRow("Tes données", "Tout reste sur ce PC.", open, quit),
+            new Label
+            {
+                Dock = DockStyle.Top, Height = 76, ForeColor = Theme.Muted, Font = Theme.Body, Padding = new Padding(0, 12, 0, 0),
+                Text = "Looker lit les données que le client Riot déjà connecté sur ce PC met à disposition en local. " +
+                       "Il ne demande aucun identifiant, ne lit pas la mémoire du jeu et n'envoie tes données nulle part. " +
+                       "Outil non officiel, non approuvé par Riot Games."
+            }
+        };
+        // Page défilante : tout reste accessible même sur une petite fenêtre
+        var scroll = Stack(new ScrollPage { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 8, 0) }, rows);
+        scroll.AutoScrollMinSize = new Size(0, rows.Sum(r => r.Height));
         return Stack(Heading("Réglages"), scroll);
     }
 
@@ -537,7 +574,7 @@ public sealed class MainForm : Form
                     wr,
                     top3,
                     SkinsCell(p))
-                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.IsMe, Tag = p, Banner = p.AgentId });
+                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.IsMe, Tag = p.IsMe || !p.Incognito ? p : null, Banner = p.AgentId });
                 if (p.Smurf && !hidden)
                 {
                     rows[^1].Cells[1].Badge2 = "SMURF ?";
@@ -580,7 +617,7 @@ public sealed class MainForm : Form
                 p.Adr.ToString("0"),
                 p.HsPct.ToString("0") + " %",
                 m.IsRanked ? RankCell(p.Tier, -1) : "–")
-            { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = (p.Puuid, name), Banner = p.Agent });
+            { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = SheetTag(p.Puuid, name), Banner = p.Agent });
         }
         _finished.SetRows(rows);
         _live.Visible = false; _finished.Visible = true;
@@ -622,9 +659,7 @@ public sealed class MainForm : Form
     void RefreshAll()
     {
         var region = _t.Api.Connected ? _t.Api.Region : _t.Store.Config.MyPuuid != null ? _t.Store.Config.Region : null;
-        _serverLabel.Text = region == null
-            ? "Serveur : détecté automatiquement au lancement de Valorant"
-            : $"Serveur : {RegionName(region)}  (détecté automatiquement)";
+        _serverRow.Sub = region == null ? "Détecté automatiquement au lancement de Valorant." : $"{RegionName(region)}, détecté automatiquement.";
         RefreshLast10();
         RefreshProgress();
         RefreshMaps();
@@ -673,9 +708,7 @@ public sealed class MainForm : Form
         var list = MyMatches().Take(10).ToList();
         _last10.SetRows(MatchRows(list));
 
-        if (_t.MyRank >= 0)
-            _tRank.Set(Labels.Tier(_t.MyRank), (_t.MyRr >= 0 && _t.MyRank > 2 ? $"{_t.MyRr} RR  ·  " : "") + "pic " + Labels.Tier(_t.MyPeak), Theme.TierColor(_t.MyRank));
-        else _tRank.Set("–", "s'affiche quand Valorant est lancé");
+        ShowMyRank(_tRank);
 
         if (list.Count == 0)
         {
@@ -704,6 +737,12 @@ public sealed class MainForm : Form
         _tAgent.Set(_t.Store.Agent(fav.Key), $"{fav.Count()} parties · {favW} victoires");
     }
 
+    void ShowMyRank(StatTile tile)
+    {
+        if (_t.MyRank is { } r) tile.Set(Labels.Tier(r.Tier), Labels.RankDetail(r, !_t.Api.Connected), Theme.TierColor(r.Tier));
+        else tile.Set("–", "s'affiche quand Valorant est lancé");
+    }
+
     void RefreshProgress()
     {
         var pts = _t.Store.Rr.Where(p => p.Puuid == null || p.Puuid == _t.Me).OrderBy(p => p.StartMs).TakeLast(40).ToList();
@@ -718,10 +757,7 @@ public sealed class MainForm : Form
             }).ToList();
         }
         _chart.SetPoints(pts);
-        if (_t.MyRank >= 0)
-            _pRank.Set(Labels.Tier(_t.MyRank), _t.MyRr >= 0 && _t.MyRank > 2 ? $"{_t.MyRr} RR" : "", Theme.TierColor(_t.MyRank));
-        else if (pts.Count > 0) _pRank.Set(Labels.Tier(pts[^1].Tier), $"{pts[^1].Rr} RR", Theme.TierColor(pts[^1].Tier));
-        else _pRank.Set("–", "s'affiche quand Valorant est lancé");
+        ShowMyRank(_pRank);
         if (pts.Count == 0) { _pDelta.Set("–"); _pRecord.Set("–"); _pBest.Set("–"); return; }
         // Bouclier de rang : défaite annoncée par Riot mais rang et RR inchangés
         for (int i = 1; i < pts.Count; i++)
@@ -853,7 +889,7 @@ public sealed class MainForm : Form
                     g.Decided > 0 ? new Cell { Text = $"{wr:0} %", Pill = true, Color = WrColor(wr) } : "–",
                     Kd(g.K, g.D),
                     (g.Rounds > 0 ? (double)g.Score / g.Rounds : 0).ToString("0"),
-                    (g.Shots > 0 ? 100.0 * g.Head / g.Shots : 0).ToString("0")) { Tag = (g.Puuid, g.Name) };
+                    (g.Shots > 0 ? 100.0 * g.Head / g.Shots : 0).ToString("0")) { Tag = SheetTag(g.Puuid, g.Name) };
             }).ToList();
         _people.SetRows(rows);
     }
@@ -887,7 +923,7 @@ public sealed class MainForm : Form
                     new Cell { Text = $"{p.Kills} / {p.Deaths} / {p.Assists}", Sub = $"K/D {Kd(p.Kills, p.Deaths)}" },
                     p.Acs.ToString("0"), p.Adr.ToString("0"), p.HsPct.ToString("0") + " %",
                     new Cell { Text = p.Puuid == me ? "" : _t.EncounterSummary(p.Puuid), Color = Theme.Muted })
-                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = (p.Puuid, _t.Store.Display(p.Puuid, p.Name, me, party)) });
+                { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = SheetTag(p.Puuid, _t.Store.Display(p.Puuid, p.Name, me, party)) });
             }
         }
         lv.SetRows(rows);

@@ -128,6 +128,16 @@ public static class Labels
 
     public static string Tier(int t) => t < 0 ? "?" : t < Tiers.Length ? (Tiers[t] == "" ? "Non classé" : Tiers[t]) : "T" + t;
 
+    /// <summary>« 45 RR · pic Diamant 1 · au 21 déc. »</summary>
+    public static string RankDetail(KnownRank r, bool withDate)
+    {
+        var parts = new List<string>();
+        if (r.Rr >= 0 && r.Tier > 2) parts.Add($"{r.Rr} RR");
+        if (r.Peak > 2) parts.Add("pic " + Tier(r.Peak));
+        if (withDate) parts.Add("au " + r.AtUtc.ToLocalTime().ToString("d MMM", System.Globalization.CultureInfo.GetCultureInfo("fr-FR")));
+        return string.Join("  ·  ", parts);
+    }
+
     public static string Queue(string q) => q switch
     {
         "competitive" => "Compétition",
