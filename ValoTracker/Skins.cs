@@ -171,7 +171,7 @@ public static class WebImages
         {
             using var fs = File.OpenRead(file);
             using var src = Image.FromStream(fs);
-            float k = Math.Max((float)w / src.Width, (float)h / src.Height);
+            float k = 1.02f * Math.Max((float)w / src.Width, (float)h / src.Height);   // un peu plus grand : pas de liseré au bord
             float dw = src.Width * k, dh = src.Height * k;
             var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
@@ -180,7 +180,7 @@ public static class WebImages
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.DrawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
             }
-            AgentBanners.FadeLeft(bmp, 0.42);
+            AgentBanners.FadeLeft(bmp, 0.55);
             return bmp;
         }
         catch { return null; }
