@@ -2,15 +2,20 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net6.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <AssemblyName>Looker</AssemblyName><Product>Looker</Product>
     <RootNamespace>ValoTracker</RootNamespace>
     <Version>2.7.1</Version>
-    <!-- Tourne sur le runtime .NET 6 ou sur un plus récent (8, 9...) s'il est installé -->
+    <!-- Tourne sur le runtime .NET 10 ou sur un plus récent s'il est installé -->
     <RollForward>Major</RollForward>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!-- WFO1000 ne concerne que le concepteur visuel de Visual Studio, pas utilisé ici -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <!-- Réglages pour une empreinte mémoire/CPU minimale -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>

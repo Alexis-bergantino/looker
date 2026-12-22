@@ -4,13 +4,13 @@ Petite appli Windows native qui suit tes stats Valorant et celles des joueurs de
 
 ## Installer
 
-Télécharge **dist/LookerSetup.exe** (ou la dernière *Release* du dépôt) et lance-le. Pas besoin de droits administrateur :
+Télécharge **dist/LookerSetup.exe** (ou la dernière *Release* du dépôt) et lance-le. Pas besoin de droits administrateur, sauf si .NET 10 doit être installé :
 
 - installe Looker dans `%LOCALAPPDATA%\Programs\Looker`, avec un raccourci dans le menu Démarrer (recherche Windows) et, au choix, sur le bureau ;
 - l'inscrit dans **Paramètres > Applications > Applications installées** : *Modifier* lance la réparation / mise à jour, *Désinstaller* le retire ;
 - relancer l'installateur quand Looker est déjà installé propose **Réparer / mettre à jour** ou **Désinstaller** (avec l'option d'effacer aussi l'historique et les réglages).
 
-Looker a besoin du **.NET Desktop Runtime 6 ou plus récent** ; s'il manque, Windows propose de le télécharger au premier lancement.
+Looker a besoin du **.NET 10 Desktop Runtime** (Microsoft) ; s'il manque, l'installateur le télécharge et l'installe, et Windows demande alors une autorisation.
 
 Pour reconstruire l'installateur : `dotnet build ValoTracker -c Release` puis `dotnet publish Installer -c Release -o dist`.
 
@@ -21,7 +21,7 @@ Double-clic sur le raccourci **Looker** du bureau. Pour recompiler :
 ```powershell
 cd "C:\Users\alexi\Documents\projet valo\ValoTracker"
 dotnet build -c Release
-.\bin\Release\net6.0-windows\Looker.exe
+.\bin\Release\net10.0-windows\Looker.exe
 ```
 
 Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icône > Quitter).
@@ -61,6 +61,6 @@ Pas de lecture de la mémoire du jeu, rien n'est envoyé ailleurs : tout est dan
 
 ## Stack
 
-C# / WinForms sur .NET 6 (se lance aussi sur .NET 8), interface entièrement dessinée à la main (pas de navigateur embarqué).
+C# / WinForms sur .NET 10 (installateur en .NET Framework 4.8, déjà présent dans Windows), interface entièrement dessinée à la main (pas de navigateur embarqué).
 
 Outil non officiel, non approuvé par Riot Games.

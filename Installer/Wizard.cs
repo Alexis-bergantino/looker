@@ -22,8 +22,10 @@ static class UI
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
     }
     public static void Fill(Graphics g, Color c, RectangleF r, float rad) { using var p = Round(r, rad); using var b = new SolidBrush(c); g.FillPath(b, p); }
-    public static Color Mix(Color a, Color b, double k) { k = Math.Clamp(k, 0, 1); return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k)); }
-    public static double EaseOut(double x) => 1 - Math.Pow(1 - Math.Clamp(x, 0, 1), 3);
+    public static Color Mix(Color a, Color b, double k) { k = UI.Clamp(k, 0, 1); return Color.FromArgb((int)(a.R + (b.R - a.R) * k), (int)(a.G + (b.G - a.G) * k), (int)(a.B + (b.B - a.B) * k)); }
+    public static double Clamp(double x, double min, double max) => Math.Max(min, Math.Min(max, x));
+    public static float Clamp(float x, float min, float max) => Math.Max(min, Math.Min(max, x));
+    public static double EaseOut(double x) => 1 - Math.Pow(1 - UI.Clamp(x, 0, 1), 3);
     public static void Smooth(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = PixelOffsetMode.HighQuality; }
 
     /// <summary>Viseur de l'œil Looker (tourne pendant l'installation). R = longueur des branches.</summary>
@@ -54,7 +56,7 @@ sealed class RButton : Control
         Text = text; Primary = primary; Font = UI.Bold; Cursor = Cursors.Hand;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
         Size = new Size(TextRenderer.MeasureText(text, Font).Width + 44, 40);
-        _t.Tick += (_, _) => { _hover += _in ? 0.15f : -0.15f; if (_hover <= 0 || _hover >= 1) { _hover = Math.Clamp(_hover, 0, 1); _t.Stop(); } Invalidate(); };
+        _t.Tick += (_, _) => { _hover += _in ? 0.15f : -0.15f; if (_hover <= 0 || _hover >= 1) { _hover = UI.Clamp(_hover, 0, 1); _t.Stop(); } Invalidate(); };
     }
     protected override void OnMouseEnter(EventArgs e) { _in = true; _t.Start(); }
     protected override void OnMouseLeave(EventArgs e) { _in = false; _t.Start(); }
@@ -106,7 +108,7 @@ sealed class Card : Control
     {
         Text = title; Sub = sub; Danger = danger; Icon = icon; Cursor = Cursors.Hand; Size = new Size(480, 84);
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-        _t.Tick += (_, _) => { _hover += _in ? 0.15f : -0.15f; if (_hover <= 0 || _hover >= 1) { _hover = Math.Clamp(_hover, 0, 1); _t.Stop(); } Invalidate(); };
+        _t.Tick += (_, _) => { _hover += _in ? 0.15f : -0.15f; if (_hover <= 0 || _hover >= 1) { _hover = UI.Clamp(_hover, 0, 1); _t.Stop(); } Invalidate(); };
     }
     protected override void OnMouseEnter(EventArgs e) { _in = true; _t.Start(); }
     protected override void OnMouseLeave(EventArgs e) { _in = false; _t.Start(); }
@@ -157,7 +159,7 @@ sealed class Wizard : Form
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(780, 480); BackColor = UI.Bg; ForeColor = UI.Text; Font = UI.Body;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath); } catch { }
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png")) _logo = s == null ? null : new Bitmap(s);
 
         // Barre de titre maison : déplacer, réduire, fermer
@@ -180,6 +182,7 @@ sealed class Wizard : Form
         if (preview == "options") { _steps = new[] { "Bienvenue", "Emplacement", "Installation", "Terminé" }; _step = 1; Show(OptionsPage()); }
         else if (preview == "done") { _steps = new[] { "Bienvenue", "Emplacement", "Installation", "Terminé" }; _step = 3; Show(DonePage(false)); }
         else if (preview == "progress") { _steps = new[] { "Bienvenue", "Emplacement", "Installation", "Terminé" }; _step = 2; _progress = 0.45; _progressText = "Copie des fichiers…"; _working = true; Show(ProgressPage(false)); }
+        else if (preview == "runtime") { _steps = new[] { "Bienvenue", "Emplacement", "Installation", "Terminé" }; _step = 1; Show(RuntimePage()); }
         else if (preview == "choice") { _steps = new[] { "Choix", "Opération", "Terminé" }; Show(ChoicePage()); }
         else if (mode == "uninstall") { _steps = new[] { "Confirmation", "Désinstallation", "Terminé" }; Show(UninstallPage()); }
         else if (_installed) { _steps = new[] { "Choix", "Opération", "Terminé" }; Show(ChoicePage()); }
@@ -234,7 +237,7 @@ sealed class Wizard : Form
             else { using var ring = new Pen(UI.Border, 2); g.DrawEllipse(ring, x - 10, y - 10, 20, 20); }
             TextRenderer.DrawText(g, _steps[i], i == _step ? UI.Bold : UI.Body, new Point((int)x + 24, (int)y - 10), i <= _step ? UI.Text : UI.Muted);
         }
-        TextRenderer.DrawText(g, "Sans droits administrateur", UI.Small, new Point(26, Height - 40), UI.Muted);
+        TextRenderer.DrawText(g, "Dans ton compte Windows", UI.Small, new Point(26, Height - 40), UI.Muted);
     }
 
     // ---------- Pages ----------
@@ -344,7 +347,7 @@ sealed class Wizard : Form
         var browse = new RButton("Parcourir…", false) { Location = new Point(362, 96), Height = 40 };
         browse.Click += (_, _) =>
         {
-            using var dlg = new FolderBrowserDialog { Description = "Choisis où installer Looker (un dossier « Looker » sera créé dedans)", UseDescriptionForTitle = true, SelectedPath = Path.GetDirectoryName(path.Text) ?? "" };
+            using var dlg = new FolderBrowserDialog { Description = "Choisis où installer Looker (un dossier « Looker » sera créé dedans)", SelectedPath = ParentDir(path.Text) };
             if (dlg.ShowDialog(this) == DialogResult.OK) path.Text = Installer.Normalize(dlg.SelectedPath);
         };
         var hint = new Label { Text = "Un dossier « Looker » est créé s'il n'existe pas. Rien d'autre dans ce dossier n'est touché.", ForeColor = UI.Muted, Font = UI.Small, AutoSize = true, Location = new Point(0, 144), BackColor = UI.Bg };
@@ -364,9 +367,43 @@ sealed class Wizard : Form
             if (problem != null) { err.Text = problem; return; }
             _dir = dir;
             page.Controls.Remove(_desktop);
-            Run(false);
+            InstallOrAskRuntime();
         };
         return Buttons(page, back, go);
+    }
+
+    /// <summary>Sans .NET 10, Looker ne démarre pas : on le dit et on propose de l'installer avant de continuer.</summary>
+    void InstallOrAskRuntime()
+    {
+        if (DotnetRuntime.Installed) Run(false); else Show(RuntimePage());
+    }
+
+    Panel RuntimePage()
+    {
+        var page = NewPage((g, age) =>
+        {
+            Title(g, ".NET 10 est obligatoire", age);
+            TextRenderer.DrawText(g, "Looker ne peut pas démarrer sans .NET 10, et il n'est pas encore installé sur ce PC.", UI.Body,
+                new Rectangle(0, 58, 480, 44), UI.Muted, TextFormatFlags.WordBreak);
+            Lines(g, new[]
+            {
+                "Composant gratuit et officiel de Microsoft",
+                "Téléchargé puis installé automatiquement",
+                "Windows te demandera une autorisation",
+            }, age, 120);
+        });
+        var cancel = new RButton("Annuler", false);
+        cancel.Click += (_, _) => Close();
+        var web = new RButton("Site Microsoft", false);
+        web.Click += (_, _) => { try { Process.Start(new ProcessStartInfo(DotnetRuntime.ManualPage) { UseShellExecute = true }); } catch { } };
+        var go = new RButton("Installer .NET 10");
+        go.Click += (_, _) => Run(false);
+        return Buttons(page, cancel, web, go);
+    }
+
+    static string ParentDir(string path)
+    {
+        try { return Path.GetDirectoryName(path) ?? ""; } catch { return ""; }
     }
 
     Panel ChoicePage()
@@ -389,7 +426,7 @@ sealed class Wizard : Form
             g.DrawRectangle(pen, r.X + 16, r.Y + 17, 12, 15);
         }) { Location = new Point(0, 200) };
         _desktop.Location = new Point(4, 300); _desktop.BackColor = UI.Bg;
-        repair.Click += (_, _) => { page.Controls.Remove(_desktop); Run(false); };
+        repair.Click += (_, _) => { page.Controls.Remove(_desktop); InstallOrAskRuntime(); };
         remove.Click += (_, _) => { page.Controls.Remove(_desktop); Show(UninstallPage()); };
         page.Controls.AddRange(new Control[] { repair, remove, _desktop });
         var cancel = new RButton("Fermer", false);
@@ -499,8 +536,6 @@ sealed class Wizard : Form
             TextRenderer.DrawText(g, uninstalled ? "À bientôt sur la faille… euh, sur Ascent." : "Looker est installé. Tu le trouves dans le menu Démarrer.", UI.Body, new Point(132, 112), UI.Mix(UI.Bg, UI.Muted, k3));
             if (!uninstalled)
                 TextRenderer.DrawText(g, _dir, UI.Small, new Rectangle(132, 134, 360, 20), UI.Mix(UI.Bg, UI.Muted, k3), TextFormatFlags.PathEllipsis);
-            if (!uninstalled && !Installer.RuntimeOk())
-                TextRenderer.DrawText(g, "Il te manque le .NET Desktop Runtime 6+ : Windows proposera de l'installer au premier lancement.", UI.Small, new Rectangle(0, 200, 480, 40), UI.Red, TextFormatFlags.WordBreak);
         });
         if (uninstalled)
         {

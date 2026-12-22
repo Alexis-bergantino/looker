@@ -17,31 +17,47 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         bool Has(string a) => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
         string mode = Has("/uninstall") ? "uninstall" : Has("/repair") ? "repair" : null;
         if (Has("/quiet"))
         {
             int code = 0;
+            bool update = Has("/relaunch");   // mise à jour lancée depuis Looker : quelqu'un est devant l'écran
             try
             {
                 if (mode == "uninstall") Installer.Uninstall(false, (_, _) => { });
                 else
                 {
+                    if (!DotnetRuntime.Installed && (!update || !AskRuntime()))
+                        throw new InvalidOperationException(".NET 10 est obligatoire pour cette version de Looker.");
                     var dirArg = args.FirstOrDefault(a => a.StartsWith("/dir=", StringComparison.OrdinalIgnoreCase));
                     var dir = dirArg != null ? Installer.Normalize(dirArg[5..]) : Installer.InstalledDir ?? Installer.DefaultDir;
                     Installer.Install(dir, Installer.InstalledDir == null || Installer.HasDesktopShortcut, (_, _) => { });
                 }
             }
-            catch { code = 1; }
+            catch (Exception ex)
+            {
+                code = 1;
+                // Mise à jour demandée depuis Looker : on explique pourquoi elle n'a pas eu lieu
+                if (update)
+                    MessageBox.Show(ex.Message + "\n\nTa version actuelle de Looker reste installée. .NET 10 peut aussi être installé à la main :\n" + DotnetRuntime.ManualPage,
+                        "Mise à jour de Looker", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
             // Même si la mise à jour a échoué, on rouvre Looker (il a été fermé pour l'installation).
-            try { if (Has("/relaunch") && File.Exists(Installer.Exe)) Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true }); }
+            try { if (update && File.Exists(Installer.Exe)) Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true }); }
             catch { code = 1; }
             return code;
         }
         Application.Run(new Wizard(mode));
         return 0;
     }
+
+    static bool AskRuntime() => MessageBox.Show(
+        "La nouvelle version de Looker a besoin de .NET 10, et il n'est pas encore installé sur ce PC.\n\n" +
+        "L'installer maintenant ? C'est gratuit et officiel (Microsoft). Windows te demandera une autorisation.",
+        ".NET 10 est obligatoire", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes;
 }
 
 static class Installer
@@ -100,16 +116,6 @@ static class Installer
         catch (Exception ex) { return "Dossier inutilisable : " + ex.Message; }
     }
 
-    public static bool RuntimeOk()
-    {
-        try
-        {
-            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "shared", "Microsoft.WindowsDesktop.App");
-            return Directory.Exists(root) && Directory.GetDirectories(root).Any(d => int.TryParse(Path.GetFileName(d).Split('.')[0], out var m) && m >= 6);
-        }
-        catch { return false; }
-    }
-
     static void CloseLooker()
     {
         foreach (var p in Process.GetProcessesByName("Looker"))
@@ -122,7 +128,9 @@ static class Installer
     /// <summary>Installation / réparation / mise à jour. progress(étape, fraction 0..1).</summary>
     public static void Install(string dir, bool desktopShortcut, Action<string, double> progress)
     {
-        progress("Préparation…", 0.05);
+        // D'abord .NET 10 : s'il ne peut pas être installé, la version déjà en place n'est pas touchée.
+        DotnetRuntime.Ensure(progress);
+        progress("Préparation…", 0.18);
         CloseLooker();
         var old = InstalledDir;
         Directory.CreateDirectory(dir);
@@ -139,13 +147,13 @@ static class Installer
             {
                 using (var src = asm.GetManifestResourceStream(res[i]))
                 using (var dst = File.Create(tmp)) src.CopyTo(dst);
-                File.Move(tmp, target, true);
+                if (File.Exists(target)) File.Replace(tmp, target, null); else File.Move(tmp, target);
             }
             finally { TryDelete(tmp); }
             progress("Copie des fichiers…", 0.2 + 0.4 * (i + 1) / res.Count);
         }
         var uninstaller = Path.Combine(dir, "LookerSetup.exe");
-        var self = Environment.ProcessPath;
+        var self = Application.ExecutablePath;
         if (self != null && !string.Equals(Path.GetFullPath(self), Path.GetFullPath(uninstaller), StringComparison.OrdinalIgnoreCase))
             File.Copy(self, uninstaller, true);
 
@@ -203,7 +211,7 @@ static class Installer
     static void RemoveAppFiles(string dir)
     {
         if (!Directory.Exists(dir)) return;
-        var self = Path.GetFullPath(Environment.ProcessPath ?? "");
+        var self = Path.GetFullPath(Application.ExecutablePath);
         bool selfInside = false;
         foreach (var name in AppFiles.Concat(new[] { "Looker.exe.old", "Looker.dll.old", "Looker.pdb" }))
         {

@@ -2,25 +2,31 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net6.0-windows</TargetFramework>
+    <!-- .NET Framework 4.8 : déjà présent dans Windows 10 et 11. L'installateur démarre donc partout,
+         et peut installer lui-même le .NET 10 dont Looker a besoin. -->
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <AssemblyName>LookerSetup</AssemblyName>
     <RootNamespace>LookerSetup</RootNamespace>
     <Version>2.7.1</Version>
-    <RollForward>Major</RollForward>
     <ApplicationIcon>..\ValoTracker\Assets\looker.ico</ApplicationIcon>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Un seul fichier LookerSetup.exe à distribuer -->
-    <PublishSingleFile>true</PublishSingleFile>
-    <SelfContained>false</SelfContained>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <DebugType>none</DebugType>
     <!-- Dossier de l'appli compilée à embarquer -->
-    <AppBin>..\ValoTracker\bin\Release\net6.0-windows\</AppBin>
+    <AppBin>..\ValoTracker\bin\Release\net10.0-windows\</AppBin>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- Les fichiers de Looker sont embarqués dans l'installateur -->
