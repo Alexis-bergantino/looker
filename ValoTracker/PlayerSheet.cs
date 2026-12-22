@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace ValoTracker;
 
@@ -67,7 +67,7 @@ public sealed class PlayerSheet : Form
             _hint.Text = _t.Api.Connected ? "Chargement des dernières parties…" : "Valorant est fermé : affichage des parties déjà connues.";
             var rank = await _t.GetRankAsync(_puuid);
             if (IsDisposed) return;
-            if (rank is { } rk) _tRank.Set(Labels.Tier(rk.now), (rk.rr >= 0 && rk.now > 2 ? $"{rk.rr} RR  ·  " : "") + "pic " + Labels.Tier(rk.peak), Theme.TierColor(rk.now));
+            if (rank is { } rk) { _tRank.IconRank = rk.now; _tRank.Set(Labels.Tier(rk.now), (rk.rr >= 0 && rk.now > 2 ? $"{rk.rr} RR  ·  " : "") + "pic " + Labels.Tier(rk.peak), Theme.TierColor(rk.now)); }
             if (_t.Api.Connected)
             {
                 await _t.LoadRecentGamesAsync(_puuid, _cts.Token, Depth);
@@ -88,7 +88,10 @@ public sealed class PlayerSheet : Form
         _hint.Text = _t.Api.Connected ? "Aucune partie classique récente trouvée." : "Aucune partie connue. Lance Valorant pour charger sa fiche.";
         _hint.Visible = games.Count == 0;
         if (_tRank.Value == "–" && _puuid == _t.Me && _t.MyRank is { } mine)
+        {
+            _tRank.IconRank = mine.Tier;
             _tRank.Set(Labels.Tier(mine.Tier), Labels.RankDetail(mine, !_t.Api.Connected), Theme.TierColor(mine.Tier));
+        }
         else if (_tRank.Value == "–") _tRank.Set("–", _t.Api.Connected ? "" : "Valorant fermé");
 
         int w = games.Count(g => g.Won), decided = games.Count(g => !g.Draw);

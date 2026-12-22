@@ -23,7 +23,7 @@ public sealed class RrChart : Control
 
     public void SetPoints(List<RrPoint> pts) { _pts = pts; _hover = -1; Invalidate(); }
 
-    Rectangle Plot => new(96, 24, Math.Max(10, Width - 96 - 30), Math.Max(10, Height - 24 - 44));
+    Rectangle Plot => new(112, 24, Math.Max(10, Width - 112 - 30), Math.Max(10, Height - 24 - 44));
 
     (int min, int max) Range()
     {
@@ -83,8 +83,10 @@ public sealed class RrChart : Control
                 using (var pen = new Pen(Theme.Border, 1) { DashStyle = DashStyle.Dash })
                     g.DrawLine(pen, r.Left, y0, r.Right, y0);
             float mid = r.Bottom - r.Height * (t * 100 + 50 - min) / (float)(max - min);
-            if (mid > r.Top && mid < r.Bottom && t >= 3)
-                TextRenderer.DrawText(g, Labels.Tier(t), Theme.SmallBold, new Rectangle(8, (int)mid - 9, 86, 18), Theme.TierColor(t), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            if (mid <= r.Top || mid >= r.Bottom || t < 3) continue;
+            var icon = RankIcons.Get(t, 20);
+            if (icon != null) g.DrawImage(icon, 8, (int)mid - 10, 20, 20);
+            TextRenderer.DrawText(g, Labels.Tier(t), Theme.SmallBold, new Rectangle(icon != null ? 32 : 12, (int)mid - 9, 80, 18), Theme.TierColor(t), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         }
 
         var pts = Enumerable.Range(0, _pts.Count).Select(i => Pos(i, min, max)).ToArray();

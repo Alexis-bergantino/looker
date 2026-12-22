@@ -121,6 +121,7 @@ public sealed class Cell
     public string Sub;                 // 2e ligne grise sous le texte
     public Color? Color;
     public bool Pill;
+    public int Rank;                   // insigne de ce rang devant la pastille (0 = aucun)
     public bool Bold;
     public List<(string agent, string name, string suffix)> Icons;
     public int IconSize = 26;
@@ -142,6 +143,7 @@ public sealed class CardRow
     public object Tag;
     public string Section;             // si renseigné : ligne de titre de section
     public string Banner;              // agent (uuid) : bannière à ses couleurs + portrait en fond de carte
+    public string MapImage;            // image de la carte (adresse) en fondu à droite
     public CardRow(params Cell[] cells) { Cells = cells; }
     public static CardRow Heading(string text, Color accent) => new() { Section = text, Accent = accent };
 }
@@ -355,6 +357,13 @@ public sealed class CardList : Panel
                 bool hover = i == _hover && (RowActivated == null || row.Tag != null);
                 Theme.FillRound(g, hover ? Theme.SurfaceHi : row.Strong ? Theme.SurfaceMe : Theme.Surface, card, 12);
                 if (row.Banner != null) AgentBanners.Draw(g, row.Banner, card, 12);
+                if (row.MapImage != null && WebImages.Banner(row.MapImage, Math.Min(440, w / 2), _rowH) is { } map)
+                {
+                    var st = g.Save();
+                    using (var clip = Theme.Round(card, 12)) g.SetClip(clip, CombineMode.Intersect);
+                    g.DrawImageUnscaled(map, (int)card.Right - map.Width, y);
+                    g.Restore(st);
+                }
                 if (row.Strong)      // ta ligne : contour clair
                     using (var outline = Theme.Round(new RectangleF(0.75f, y + 0.75f, w - 2.5f, _rowH - 1.5f), 12))
                     using (var pen = new Pen(Theme.Alpha(Theme.Text, 150), 1.5f)) g.DrawPath(pen, outline);
@@ -387,7 +396,7 @@ public sealed class CardList : Panel
     {
         var color = cell.Color ?? Theme.Text;
         int cy = r.Top + r.Height / 2;
-        var sub = row.Banner != null ? Theme.Mix(Theme.Muted, Theme.Text, 0.6f) : Theme.Muted;   // lisible sur la couleur de l'agent
+        var sub = row.Banner != null || row.MapImage != null ? Theme.Mix(Theme.Muted, Theme.Text, 0.6f) : Theme.Muted;   // lisible sur la couleur de l'agent
 
         if (cell.Skins != null)
         {
@@ -442,6 +451,14 @@ public sealed class CardList : Panel
         {
             bool tight = r.Height < 50;
             int py = cell.Sub != null ? cy - 9 : cy, ph = tight ? 20 : 24;
+            const int iconSize = 26;
+            var icon = RankIcons.Get(cell.Rank, iconSize);
+            int pillW = TextRenderer.MeasureText(g, cell.Text, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width + 18;
+            if (icon != null && pillW + iconSize + 4 <= r.Width + 8)      // colonne trop étroite : le nom seul
+            {
+                g.DrawImage(icon, r.X, cy - iconSize / 2, iconSize, iconSize);
+                r.X += iconSize + 4; r.Width -= iconSize + 4;
+            }
             Theme.Pill(g, cell.Text, Theme.SmallBold, color, r.X, py, ph);
             if (cell.Sub != null)
                 TextRenderer.DrawText(g, cell.Sub, Theme.Small, new Rectangle(r.X + 4, py + ph / 2 + 1, r.Width, tight ? 16 : 18), sub, L);
@@ -690,6 +707,79 @@ public sealed class SettingRow : Control
     }
 }
 
+/// <summary>
+/// Objectif de rang : insigne actuel, barre qui se remplit avec le RR (un trait par rang à passer), insigne visé, boutons.
+/// Sans objectif, seulement le titre et l'explication.
+/// </summary>
+public sealed class GoalCard : Control
+{
+    const int CardH = 84;
+    readonly FlowLayoutPanel _buttons = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, BackColor = Theme.Bg, Margin = Padding.Empty };
+    string _sub = "";
+    Color _subColor = Theme.Muted;
+    int _tier, _goal, _from, _value;
+
+    public GoalCard(params Control[] buttons)
+    {
+        Dock = DockStyle.Top; Height = CardH + 6;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        foreach (var b in buttons) { b.Margin = new Padding(8, 0, 0, 0); _buttons.Controls.Add(b); }
+        _buttons.SizeChanged += (_, _) => { PlaceButtons(); Invalidate(); };
+        Controls.Add(_buttons);
+    }
+
+    public void Set(string title, string sub, Color? subColor = null)
+    {
+        Text = title; _sub = sub; _subColor = subColor ?? Theme.Muted; _goal = 0; Invalidate();
+    }
+
+    /// <summary>Barre de from à goal × 100, remplie jusqu'à value (mêmes unités que RrPoint.Value).</summary>
+    public void SetBar(int tier, int goal, int from, int value)
+    {
+        _tier = tier; _goal = goal; _from = from; _value = value; Invalidate();
+    }
+
+    protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); PlaceButtons(); }
+    void PlaceButtons() => _buttons.Location = new Point(Width - 18 - _buttons.Width, (CardH - _buttons.Height) / 2);
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Backdrop.Fill(g, this);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.FillRound(g, Theme.Surface, new RectangleF(0, 0, Width - 1, CardH), 16);
+        const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+        const int icon = 44;
+        int left = 18, right = _buttons.Left - 12;
+        bool bar = _goal > 0 && _goal * 100 > _from;
+        if (bar && RankIcons.Get(_tier, icon) is { } now) { g.DrawImage(now, 16, (CardH - icon) / 2, icon, icon); left = 16 + icon + 14; }
+        if (bar && RankIcons.Get(_goal, icon) is { } aim) { g.DrawImage(aim, right - icon, (CardH - icon) / 2, icon, icon); right -= icon + 14; }
+
+        int top = bar ? 8 : 20;
+        TextRenderer.DrawText(g, Text, Theme.BodyBold, new Rectangle(left, top, right - left, 21), Theme.Text, L);
+        TextRenderer.DrawText(g, _sub, Theme.Body, new Rectangle(left, top + 22, right - left, 20), _subColor, L);
+        if (!bar || right - left < 40) return;
+
+        var track = new RectangleF(left, 61, right - left, 8);
+        Theme.FillRound(g, Theme.Hover2, track, 4);
+        float k = Math.Clamp((_value - _from) / (float)(_goal * 100 - _from), 0, 1);
+        if (k > 0)
+        {
+            var done = new RectangleF(track.X, track.Y, Math.Max(8, track.Width * k), 8);
+            using var path = Theme.Round(done, 4);
+            using var br = new LinearGradientBrush(new RectangleF(track.X - 1, track.Y, track.Width + 2, 8), Theme.TierColor(_tier), Theme.TierColor(_goal), 0f);
+            g.FillPath(br, path);
+        }
+        using var pen = new Pen(Theme.Surface, 2);
+        for (int v = _from / 100 * 100 + 100; v < _goal * 100; v += 100)
+        {
+            float x = track.X + track.Width * (v - _from) / (_goal * 100 - _from);
+            g.DrawLine(pen, x, track.Y, x, track.Bottom);
+        }
+    }
+}
+
 /// <summary>Page défilante qui reste où elle est quand un bouton prend le focus (sinon elle saute toute seule).</summary>
 public sealed class ScrollPage : Panel
 {
@@ -800,6 +890,7 @@ public sealed class StatTile : Control
     public string Sub { get; set; } = "";
     public Color ValueColor { get; set; } = Theme.Text;
     public string IconAgent { get; set; }
+    public int IconRank { get; set; }
     public const int TileH = 96;
 
     public StatTile(string label)
@@ -829,6 +920,11 @@ public sealed class StatTile : Control
         {
             var ir = new Rectangle(18, 38, 34, 34);
             using (var clip = Theme.Round(ir, 10)) { g.SetClip(clip); g.DrawImage(icon, ir); g.ResetClip(); }
+            vx = 58;
+        }
+        if (RankIcons.Get(IconRank, 40) is { } rank)
+        {
+            g.DrawImage(rank, 15, 35, 40, 40);
             vx = 58;
         }
         // une valeur trop longue pour la tuile (« Ascendant 3 ») passe en plus petit au lieu d'être coupée
@@ -918,7 +1014,7 @@ public static class Backdrop
     public static void Fill(Graphics g, Control c)
     {
         for (var p = c.Parent; p != null; p = p.Parent)
-            if (p is SettingRow) { g.Clear(Theme.Surface); return; }     // bouton ou pastille posé sur une ligne de Réglages
+            if (p is SettingRow or GoalCard) { g.Clear(Theme.Surface); return; }     // bouton ou pastille posé sur une ligne de Réglages
         var f = Host;
         if (f == null || f.IsDisposed || c.FindForm() != f || !c.IsHandleCreated) { g.Clear(Theme.Bg); return; }
         var bmp = For(f.ClientSize);

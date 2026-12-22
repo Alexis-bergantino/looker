@@ -212,19 +212,26 @@ public static class AgentBanners
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.DrawImage(src, 0, 0, w, h);
             }
-            var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            var px = new byte[data.Stride * h];
-            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, px, 0, px.Length);
-            for (int x = 0; x < w; x++)
-            {
-                double k = (double)x / Math.Max(1, w - 1);
-                double a = 0.55 * k * k * (3 - 2 * k);     // transparent à gauche, 55 % à droite
-                for (int y = 0; y < h; y++) { int i = y * data.Stride + x * 4 + 3; px[i] = (byte)(px[i] * a); }
-            }
-            System.Runtime.InteropServices.Marshal.Copy(px, 0, data.Scan0, px.Length);
-            bmp.UnlockBits(data);
+            FadeLeft(bmp, 0.55);
             return bmp;
         }
         catch { return null; }
+    }
+
+    /// <summary>Rend l'image semi-transparente : invisible à gauche, opacité max à droite.</summary>
+    internal static void FadeLeft(Bitmap bmp, double max)
+    {
+        int w = bmp.Width, h = bmp.Height;
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var px = new byte[data.Stride * h];
+        System.Runtime.InteropServices.Marshal.Copy(data.Scan0, px, 0, px.Length);
+        for (int x = 0; x < w; x++)
+        {
+            double k = (double)x / Math.Max(1, w - 1);
+            double a = max * k * k * (3 - 2 * k);
+            for (int y = 0; y < h; y++) { int i = y * data.Stride + x * 4 + 3; px[i] = (byte)(px[i] * a); }
+        }
+        System.Runtime.InteropServices.Marshal.Copy(px, 0, data.Scan0, px.Length);
+        bmp.UnlockBits(data);
     }
 }

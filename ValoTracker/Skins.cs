@@ -110,7 +110,17 @@ public sealed class SkinCatalog
     }
 }
 
-/// <summary>Petites images web (skins) : téléchargées une fois, gardées sur disque et en mémoire en petit format.</summary>
+/// <summary>Insignes de rang officiels.</summary>
+public static class RankIcons
+{
+    // Jeu d'insignes de l'épisode 5, le dernier publié (Ascendant compris)
+    const string Set = "https://media.valorant-api.com/competitivetiers/03621f52-342b-cf4e-4f86-9350a49c6d04/";
+
+    /// <summary>Insigne du rang, ou null (non classé, inconnu ou pas encore téléchargé).</summary>
+    public static Image Get(int tier, int size) => tier is < 3 or > 27 ? null : WebImages.Get($"{Set}{tier}/smallicon.png", size, size);
+}
+
+/// <summary>Petites images web (skins, cartes, insignes) : téléchargées une fois, gardées sur disque et en mémoire en petit format.</summary>
 public static class WebImages
 {
     static readonly string Dir = Path.Combine(Store.Dir, "img");
@@ -121,10 +131,15 @@ public static class WebImages
     static string Key(string url) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(url)))[..16];
 
     /// <summary>Image ajustée dans w×h (proportions gardées), ou null si elle n'est pas encore là.</summary>
-    public static Image Get(string url, int w, int h)
+    public static Image Get(string url, int w, int h) => Get(url, w, h, "", Load);
+
+    /// <summary>Image recadrée pour remplir w×h, en transparence et en fondu vers la gauche : fond de ligne.</summary>
+    public static Image Banner(string url, int w, int h) => Get(url, w, h, "b", LoadBanner);
+
+    static Image Get(string url, int w, int h, string kind, Func<string, int, int, Image> load)
     {
         if (string.IsNullOrEmpty(url) || !url.StartsWith("https://media.valorant-api.com/")) return null;
-        var key = Key(url) + $"_{w}x{h}";
+        var key = Key(url) + $"_{w}x{h}{kind}";
         lock (Cache)
         {
             if (Cache.TryGetValue(key, out var img)) return img;
@@ -133,7 +148,7 @@ public static class WebImages
         var file = Path.Combine(Dir, Key(url) + ".png");
         if (File.Exists(file))
         {
-            var im = Load(file, w, h);
+            var im = load(file, w, h);
             if (im != null) { lock (Cache) Cache[key] = im; return im; }
         }
         lock (Cache) if (!Pending.Add(key)) return null;
@@ -141,13 +156,34 @@ public static class WebImages
         {
             try
             {
-                var im = await Web.LoadOrDownloadAsync(url, file, f => Load(f, w, h));
+                var im = await Web.LoadOrDownloadAsync(url, file, f => load(f, w, h));
                 lock (Cache) Cache[key] = im;
                 Updated?.Invoke();
             }
             catch (Exception ex) { Store.Log("image " + url + " : " + ex.Message); Web.RetryLater(Pending, Cache, key); }
         });
         return null;
+    }
+
+    static Image LoadBanner(string file, int w, int h)
+    {
+        try
+        {
+            using var fs = File.OpenRead(file);
+            using var src = Image.FromStream(fs);
+            float k = Math.Max((float)w / src.Width, (float)h / src.Height);
+            float dw = src.Width * k, dh = src.Height * k;
+            var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
+            }
+            AgentBanners.FadeLeft(bmp, 0.42);
+            return bmp;
+        }
+        catch { return null; }
     }
 
     static Image Load(string file, int w, int h)

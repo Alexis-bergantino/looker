@@ -24,6 +24,8 @@ public sealed class Store
     public Dictionary<string, KnownPlayer> Players { get; private set; } = new();
     public Dictionary<string, string> AgentNames { get; private set; } = new();
     public Dictionary<string, string> MapNames { get; private set; } = new();
+    /// <summary>Image en bandeau de chaque carte (mapUrl -> adresse).</summary>
+    public Dictionary<string, string> MapImages { get; private set; } = new();
     public Config Config { get; private set; } = new();
 
     public void Load()
@@ -44,7 +46,7 @@ public sealed class Store
         }
         Players = Read<Dictionary<string, KnownPlayer>>(PlayersFile) ?? new();
         var assets = Read<Assets>(AssetsFile);
-        if (assets != null) { AgentNames = assets.Agents ?? new(); MapNames = assets.Maps ?? new(); }
+        if (assets != null) { AgentNames = assets.Agents ?? new(); MapNames = assets.Maps ?? new(); MapImages = assets.MapImages ?? new(); }
         Config = Read<Config>(ConfigFile) ?? new Config();
 
         Games = Read<Dictionary<string, PlayerGames>>(GamesFile) ?? new();
@@ -207,25 +209,30 @@ public sealed class Store
     public string Agent(string id) => id != null && AgentNames.TryGetValue(id.ToLowerInvariant(), out var n) ? n : "?";
     public string Map(string mapId) => mapId != null && MapNames.TryGetValue(mapId, out var n) ? n : mapId?.Split('/').LastOrDefault() ?? "?";
 
+    public string MapImage(string mapId) => mapId != null && MapImages.TryGetValue(mapId, out var u) ? u : null;
+
     /// <summary>Noms des agents et cartes en français, gardés en cache et rafraîchis tous les 3 jours (nouvel agent, nouvelle carte).</summary>
     public async Task RefreshAssetsAsync(RiotApi api)
     {
-        if (AgentNames.Count > 0 && MapNames.Count > 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(AssetsFile)).TotalDays < 3) return;
+        if (AgentNames.Count > 0 && MapNames.Count > 0 && MapImages.Count > 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(AssetsFile)).TotalDays < 3) return;
         var a = await api.PublicGetAsync("https://valorant-api.com/v1/agents?isPlayableCharacter=true&language=fr-FR");
         var m = await api.PublicGetAsync("https://valorant-api.com/v1/maps?language=fr-FR");
         if (a?["data"] is JsonArray aa)
             AgentNames = aa.Where(x => x != null).ToDictionary(x => ((string)x["uuid"]).ToLowerInvariant(), x => (string)x["displayName"]);
         if (m?["data"] is JsonArray ma)
-            MapNames = ma.Where(x => x?["mapUrl"] != null)
-                         .GroupBy(x => (string)x["mapUrl"])
-                         .ToDictionary(g => g.Key, g => (string)g.First()["displayName"]);
-        if (a != null && m != null && AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames });
+        {
+            var maps = ma.Where(x => x?["mapUrl"] != null).GroupBy(x => (string)x["mapUrl"]).ToList();
+            MapNames = maps.ToDictionary(g => g.Key, g => (string)g.First()["displayName"]);
+            MapImages = maps.Where(g => g.First()["listViewIcon"] != null).ToDictionary(g => g.Key, g => (string)g.First()["listViewIcon"]);
+        }
+        if (a != null && m != null && AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames, MapImages = MapImages });
     }
 
     sealed class Assets
     {
         public Dictionary<string, string> Agents { get; set; }
         public Dictionary<string, string> Maps { get; set; }
+        public Dictionary<string, string> MapImages { get; set; }
     }
 }
 
@@ -253,6 +260,8 @@ public sealed class Config
     public int StartPage { get; set; }
     /// <summary>Rang visé (voir Labels.Tier), 0 = pas d'objectif.</summary>
     public int GoalTier { get; set; }
+    /// <summary>Départ de la barre de progression vers l'objectif (rang × 100).</summary>
+    public int GoalFrom { get; set; }
     /// <summary>Colonnes cachées dans « Partie en cours » (voir LiveColumns).</summary>
     public List<string> HiddenLiveColumns { get; set; } = new();
     /// <summary>Rouvrir la fenêtre à la même place et à la même taille.</summary>

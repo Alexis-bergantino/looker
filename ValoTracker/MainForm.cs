@@ -30,7 +30,7 @@ public sealed class MainForm : Form
     // Partie en cours
     readonly Label _liveTitle = Heading("Pas de partie en cours");
     readonly CardList _finished = new(("#", 54), ("", 60), ("Joueur", 250), ("K / D / A", 140), ("ACS", 90), ("ADR", 80), ("HS %", 70), ("Rang", 150)) { Visible = false, FitRows = true };
-    readonly CardList _live = new(("", 60), ("Joueur", 250), ("Rang actuel", 110), ("Pic", 110), ("Win rate", 95), ("Top 3 agents", 195), ("Skins", 300)) { RowHeight = 60, FitRows = true };
+    readonly CardList _live = new(("", 60), ("Joueur", 240), ("Rang actuel", 128), ("Pic", 128), ("Win rate", 85), ("Top 3 agents", 190), ("Skins", 295)) { RowHeight = 60, FitRows = true };
     /// <summary>Colonnes de « Partie en cours » qu'on peut cacher : identifiant, nom, position dans la liste.</summary>
     static readonly (string id, string name, int index)[] LiveColumns = { ("peak", "Pic", 3), ("winrate", "Win rate", 4), ("agents", "Top 3 agents", 5), ("skins", "Skins", 6) };
 
@@ -52,7 +52,7 @@ public sealed class MainForm : Form
 
     // Objectif de rang
     readonly VButton _goalSet = new("Choisir un rang"), _goalDown = new("–") { Secondary = true }, _goalUp = new("+") { Secondary = true }, _goalClear = new("Retirer") { Secondary = true };
-    SettingRow _goalRow;
+    GoalCard _goalCard;
 
     // Meilleurs moments
     readonly ChipBar _momentModes = new("Tous les modes", "Compétition");
@@ -175,7 +175,7 @@ public sealed class MainForm : Form
         _t.MatchesChanged += () => Ui(RefreshAll);
         _t.MatchFinished += m => Ui(() => ShowFinished(m));
         AgentIcons.Updated += () => Ui(RepaintIcons);
-        WebImages.Updated += () => Ui(() => _live.Repaint());
+        WebImages.Updated += () => Ui(RepaintImages);
         AgentBanners.Updated += () => Ui(() => { _live.Repaint(); _finished.Repaint(); });
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
@@ -357,6 +357,13 @@ public sealed class MainForm : Form
         foreach (Form f in OwnedForms) f.Invalidate(true);
     }
 
+    /// <summary>Skins, images de cartes ou insignes de rang arrivés : seul l'onglet affiché se redessine vraiment.</summary>
+    void RepaintImages()
+    {
+        foreach (var c in new Control[] { _live, _finished, _last10, _matches, _mapsList, _chart, _goalCard, _tRank, _pRank, _pBest }) c.Invalidate();
+        foreach (Form f in OwnedForms) f.Invalidate(true);
+    }
+
     // ---------- Structure ----------
 
     Control BuildHeader()
@@ -456,12 +463,12 @@ public sealed class MainForm : Form
         _chart.ResultOf = RankedResult;
         var chartBox = new Panel { BackColor = Theme.Bg, Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
         chartBox.Controls.Add(_chart);
-        _goalRow = new SettingRow("Objectif de rang", "", _goalSet, _goalDown, _goalUp, _goalClear);
+        _goalCard = new GoalCard(_goalSet, _goalDown, _goalUp, _goalClear);
         _goalSet.Click += (_, _) => SetGoal(LowestGoal);
         _goalDown.Click += (_, _) => SetGoal(_t.Store.Config.GoalTier - 1);
         _goalUp.Click += (_, _) => SetGoal(_t.Store.Config.GoalTier + 1);
         _goalClear.Click += (_, _) => SetGoal(0);
-        var rr = Stack(new Panel(), tiles, _goalRow, chartBox);
+        var rr = Stack(new Panel(), tiles, _goalCard, chartBox);
         rr.Dock = DockStyle.Fill;
 
         var bar = Bar(_momentModes);
@@ -694,7 +701,7 @@ public sealed class MainForm : Form
 
     static Cell RankCell(int tier, int rr) => tier < 0 ? "–" : new Cell
     {
-        Text = Labels.Tier(tier), Pill = true, Color = Theme.TierColor(tier),
+        Text = Labels.Tier(tier), Pill = true, Rank = tier, Color = Theme.TierColor(tier),
         Sub = rr >= 0 && tier > 2 ? $"{rr} RR" : null
     };
 
@@ -749,7 +756,7 @@ public sealed class MainForm : Form
                 p.Acs.ToString("0"),
                 p.Adr.ToString("0"),
                 p.HsPct.ToString("0") + " %")
-            { Tag = m, Accent = res });
+            { Tag = m, Accent = res, MapImage = _t.Store.MapImage(m.MapId) });
         }
         return rows;
     }
@@ -793,6 +800,7 @@ public sealed class MainForm : Form
 
     void ShowMyRank(StatTile tile)
     {
+        tile.IconRank = _t.MyRank?.Tier ?? 0;
         if (_t.MyRank is { } r) tile.Set(Labels.Tier(r.Tier), Labels.RankDetail(r, !_t.Api.Connected), Theme.TierColor(r.Tier));
         else tile.Set("–", "s'affiche quand Valorant est lancé");
     }
@@ -812,7 +820,7 @@ public sealed class MainForm : Form
         }
         _chart.SetPoints(pts);
         ShowMyRank(_pRank);
-        if (pts.Count == 0) { _pDelta.Set("–"); _pRecord.Set("–"); _pBest.Set("–"); ShowGoal(pts); return; }
+        if (pts.Count == 0) { _pDelta.Set("–"); _pRecord.Set("–"); _pBest.IconRank = 0; _pBest.Set("–"); ShowGoal(pts); return; }
         // Bouclier de rang : défaite annoncée par Riot mais rang et RR inchangés
         for (int i = 1; i < pts.Count; i++)
         {
@@ -826,6 +834,7 @@ public sealed class MainForm : Form
         int w = pts.Count(p => RankedResult(p) == true), l = pts.Count(p => RankedResult(p) == false);
         _pRecord.Set($"{w} V  ·  {l} D", $"{(w + l > 0 ? 100.0 * w / (w + l) : 0):0} % de victoires", WrColor(w + l > 0 ? 100.0 * w / (w + l) : 0));
         var best = pts.OrderByDescending(p => p.Value).First();
+        _pBest.IconRank = best.Tier;
         _pBest.Set(Labels.Tier(best.Tier), $"{best.Rr} RR · le {DateTimeOffset.FromUnixTimeMilliseconds(best.StartMs).LocalDateTime.ToString("d MMM", Fr)}", Theme.TierColor(best.Tier));
         ShowGoal(pts);
     }
@@ -840,7 +849,10 @@ public sealed class MainForm : Form
 
     void SetGoal(int tier)
     {
-        _t.Store.Config.GoalTier = tier;
+        var cfg = _t.Store.Config;
+        // la barre part du rang que tu avais en choisissant l'objectif, même si tu le changes ensuite
+        if (cfg.GoalTier == 0 || tier == 0) cfg.GoalFrom = tier == 0 ? 0 : CurrentTier * 100;
+        cfg.GoalTier = tier;
         _t.Store.SaveConfig();
         RefreshProgress();
     }
@@ -848,24 +860,27 @@ public sealed class MainForm : Form
     void ShowGoal(List<RrPoint> pts)
     {
         int goal = _t.Store.Config.GoalTier, tier = CurrentTier;
-        _goalRow.Text = goal > 0 ? "Objectif : " + Labels.Tier(goal) : "Objectif de rang";
-        _goalRow.SubColor = Theme.Muted;
+        var title = goal > 0 ? "Objectif : " + Labels.Tier(goal) : "Objectif de rang";
         _goalSet.Visible = goal == 0 && tier < RankGoal.LastTier;
         _goalDown.Visible = goal > LowestGoal;
         _goalUp.Visible = goal > 0 && goal < RankGoal.LastTier;
         _goalClear.Visible = goal > 0;
 
-        if (goal > 0 && tier >= goal) { _goalRow.Sub = "Objectif atteint, bravo !"; _goalRow.SubColor = Theme.Win; return; }
-        if (tier >= RankGoal.LastTier) { _goalRow.Sub = "À partir d'Immortel, les paliers ne sont plus fixes : pas d'estimation possible."; return; }
-        if (goal == 0) { _goalRow.Sub = "Choisis un rang : Looker estime les victoires qu'il te manque."; return; }
-        if (tier < 3) { _goalRow.Sub = "L'estimation arrive dès que ton rang de l'acte en cours est connu."; return; }
+        if (goal > 0 && tier >= goal) { _goalCard.Set(title, "Objectif atteint, bravo !", Theme.Win); _goalCard.SetBar(tier, goal, 0, goal * 100); return; }
+        if (tier >= RankGoal.LastTier) { _goalCard.Set(title, "À partir d'Immortel, les paliers ne sont plus fixes : pas d'estimation possible."); return; }
+        if (goal == 0) { _goalCard.Set(title, "Choisis un rang : Looker estime les victoires qu'il te manque."); return; }
+        if (tier < 3) { _goalCard.Set(title, "L'estimation arrive dès que ton rang de l'acte en cours est connu."); return; }
 
-        var e = RankGoal.Compute(tier * 100 + Math.Max(0, _t.MyRank.Rr), goal, pts.Select(p => (RankedResult(p), p.RealDelta ?? p.Earned)).ToList());
+        int value = tier * 100 + Math.Max(0, _t.MyRank.Rr);
+        var e = RankGoal.Compute(value, goal, pts.Select(p => (RankedResult(p), p.RealDelta ?? p.Earned)).ToList());
         var text = $"Il manque {e.Missing} RR, soit {Plural(e.Straight, "victoire")} de suite" +
                    (e.Measured ? $" à {e.Gain:0} RR en moyenne." : $" en comptant {e.Gain:0} RR par victoire.");
         if (e.Games is { } games) text += $" À ton rythme actuel : environ {Plural(games, "partie")}, dont {Plural(e.Wins.Value, "victoire")}.";
         else if (e.Stuck) text += " À ton rythme actuel, ton RR n'avance pas.";
-        _goalRow.Sub = text;
+        _goalCard.Set(title, text);
+        // redescendu sous le rang de départ (ou départ inconnu) : la barre repart du rang actuel
+        int from = _t.Store.Config.GoalFrom;
+        _goalCard.SetBar(tier, goal, from > 0 && from <= value ? from : tier * 100, value);
     }
 
     static string Plural(int n, string word) => $"{n} {word}{(n > 1 ? "s" : "")}";
@@ -995,7 +1010,7 @@ public sealed class MainForm : Form
                     Kd(k, d),
                     acs.ToString("0"),
                     shots > 0 ? $"{100.0 * head / shots:0} %" : "–")
-                { Accent = w + l == 0 ? Theme.Muted : WrColor(wr) == Theme.Text ? Theme.Muted : WrColor(wr) });
+                { Accent = w + l == 0 ? Theme.Muted : WrColor(wr) == Theme.Text ? Theme.Muted : WrColor(wr), MapImage = _t.Store.MapImage(g.Key) });
             })
             .OrderByDescending(x => x.games).ThenByDescending(x => x.wr)
             .Select(x => x.row).ToList();
