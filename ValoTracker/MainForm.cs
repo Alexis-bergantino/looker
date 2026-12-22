@@ -65,6 +65,19 @@ public sealed class MainForm : Form
     readonly CardList _agentsList = new(("", 64), ("Agent", 210), ("Parties", 80), ("Win rate", 110), ("Bilan", 110), ("K/D", 80), ("ACS", 80), ("ADR", 80), ("HS %", 70))
     { Empty = "Aucune partie enregistrée pour l'instant." };
 
+    // Stats
+    readonly ChipBar _statModes = new("Tous les modes", "Compétition");
+    readonly StatTile _sFirst = new("Premiers kills"), _sFirstDeath = new("Premières morts"), _sClutch = new("Clutchs gagnés"), _sMulti = new("Multikills"),
+        _sKills = new("Record de kills"), _sAcs = new("Record d'ACS"), _sStreak = new("Plus longue série"), _sAdr = new("Record d'ADR");
+    readonly CardList _acts = new(("", 200), ("Cet acte", 150), ("Acte précédent", 150), ("Écart", 150)) { RowHeight = 46, FitRows = true };
+    readonly CardList _weapons = new(("", 110), ("Arme", 200), ("Kills", 100), ("Part de tes kills", 140), ("HS % sur tes kills", 150))
+    { Empty = "Tes armes s'affichent une fois tes parties relues, avec Valorant ouvert." };
+    readonly CardList _duos = new(("Joueur", 240), ("Parties", 90), ("Win rate", 120), ("Bilan", 120), ("Ton K/D", 90), ("Ton ACS", 90))
+    { Empty = "Aucune partie en groupe enregistrée pour l'instant." };
+
+    readonly FormStrip _form = new();
+    readonly AgentTip _agentTip = new();
+
     // Cartes
     readonly Label _sideSummary = Hint("");
     readonly ChipBar _mapModes = new("Tous les modes", "Compétition", "Non classé");
@@ -127,6 +140,7 @@ public sealed class MainForm : Form
     {
         // Avant de construire les pages : Réglages lit et modifie cette configuration.
         _t.Store.Load();
+        Theme.SetAccent(_t.Store.Config.Accent);
         _t.Store.Config.OpenWithValorant = AutoStart.IsEnabled() ?? _t.Store.Config.OpenWithValorant;
 
         Text = "Looker";
@@ -145,6 +159,7 @@ public sealed class MainForm : Form
         AddPage("Partie en cours", LivePage());
         AddPage("10 dernières", Last10Page());
         AddPage("Progression", ProgressPage());
+        AddPage("Stats", StatsPage());
         AddPage("Cartes", MapsPage());
         AddPage("Agents", AgentsPage());
         AddPage("Historique", HistoryPage());
@@ -353,14 +368,14 @@ public sealed class MainForm : Form
 
     void RepaintIcons()
     {
-        _live.Repaint(); _finished.Repaint(); _last10.Repaint(); _matches.Repaint(); _agentsList.Repaint(); _tAgent.Invalidate();
+        _live.Repaint(); _finished.Repaint(); _last10.Repaint(); _matches.Repaint(); _agentsList.Repaint(); _agentTip.Invalidate(); _tAgent.Invalidate();
         foreach (Form f in OwnedForms) f.Invalidate(true);
     }
 
     /// <summary>Skins, images de cartes ou insignes de rang arrivés : seul l'onglet affiché se redessine vraiment.</summary>
     void RepaintImages()
     {
-        foreach (var c in new Control[] { _live, _finished, _last10, _matches, _mapsList, _chart, _goalCard, _tRank, _pRank, _pBest }) c.Invalidate();
+        foreach (var c in new Control[] { _live, _finished, _last10, _matches, _mapsList, _weapons, _chart, _goalCard, _tRank, _pRank, _pBest }) c.Invalidate();
         foreach (Form f in OwnedForms) f.Invalidate(true);
     }
 
@@ -398,7 +413,7 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Onglet de chaque valeur de Config.StartPage : les anciennes gardent leur sens, les nouvelles s'ajoutent à la fin.</summary>
-    static readonly int[] StartPages = { 0, 1, 2, 3, 5, 6, 4 };
+    static readonly int[] StartPages = { 0, 1, 2, 4, 6, 7, 5, 3 };
 
     void ShowPage(int index)
     {
@@ -422,9 +437,9 @@ public sealed class MainForm : Form
     static Panel Spacer(int h) => new() { Dock = DockStyle.Top, Height = h, BackColor = Theme.Bg };
 
     /// <summary>Empile des contrôles de haut en bas (le dernier remplit l'espace restant).</summary>
-    static Panel Stack(params Control[] items) => Stack(new Panel(), items);
+    static Panel Stack(params Control[] items) => StackIn(new Panel(), items);
 
-    static Panel Stack(Panel p, params Control[] items)
+    static Panel StackIn(Panel p, params Control[] items)
     {
         p.BackColor = Theme.Bg;
         for (int i = items.Length - 1; i >= 0; i--) p.Controls.Add(items[i]);
@@ -435,7 +450,12 @@ public sealed class MainForm : Form
     {
         _live.RowActivated += r => { if (r.Tag is LivePlayer p) OpenSheet(p.Puuid, p.Name); };
         _finished.RowActivated += r => { if (r.Tag is ValueTuple<string, string> t) OpenSheet(t.Item1, t.Item2); };
-        return Stack(_liveTitle, Spacer(6), _finished, _live);
+        // le conseil d'agent est sur la ligne du titre : il ne prend pas de place aux 10 joueurs
+        var top = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Theme.Bg };
+        _liveTitle.Dock = DockStyle.Fill;
+        top.Controls.Add(_liveTitle);
+        top.Controls.Add(_agentTip);
+        return Stack(top, Spacer(4), _finished, _live);
     }
 
     /// <summary>De quoi ouvrir la fiche d'un joueur, ou null s'il est masqué (la ligne n'est alors pas cliquable).</summary>
@@ -453,7 +473,7 @@ public sealed class MainForm : Form
     {
         var tiles = new TileGrid(4, _tRank, _tWins, _tKd, _tKda, _tAcs, _tAdr, _tHs, _tAgent);
         _last10.RowActivated += r => { if (r.Tag is MatchRecord m) ShowScoreboard(m); };
-        return Stack(Heading("Mes 10 dernières parties"), Spacer(6), tiles, _last10);
+        return Stack(Heading("Mes 10 dernières parties"), _form, tiles, _last10);
     }
 
     Control ProgressPage()
@@ -468,17 +488,31 @@ public sealed class MainForm : Form
         _goalDown.Click += (_, _) => SetGoal(_t.Store.Config.GoalTier - 1);
         _goalUp.Click += (_, _) => SetGoal(_t.Store.Config.GoalTier + 1);
         _goalClear.Click += (_, _) => SetGoal(0);
-        var rr = Stack(new Panel(), tiles, _goalCard, chartBox);
+        var rr = Stack(tiles, _goalCard, chartBox);
         rr.Dock = DockStyle.Fill;
 
         var bar = Bar(_momentModes);
         _momentModes.Changed += _ => RefreshMoments();
-        var moments = Stack(new Panel(), bar, new TileGrid(3, _mHour, _mDay, _mTilt), _moments);
+        var moments = Stack(bar, new TileGrid(3, _mHour, _mDay, _mTilt), _moments);
         moments.Dock = DockStyle.Fill; moments.Visible = false;
 
         var views = new ChipBar("Courbe de RR", "Meilleurs moments");
         views.Changed += i => { rr.Visible = i == 0; moments.Visible = i == 1; };
         return Stack(Heading("Progression"), Spacer(6), Bar(views), rr, moments);
+    }
+
+    Control StatsPage()
+    {
+        var summary = Stack(new TileGrid(4, _sFirst, _sFirstDeath, _sClutch, _sMulti, _sKills, _sAcs, _sStreak, _sAdr), _acts);
+        var pages = new Control[] { summary, _weapons, _duos };
+        foreach (var p in pages) { p.Dock = DockStyle.Fill; p.Visible = p == summary; }
+        var views = new ChipBar("Résumé", "Armes", "Duos") { Margin = new Padding(0, 0, 28, 0) };
+        views.Changed += i => { for (int k = 0; k < pages.Length; k++) pages[k].Visible = k == i; };
+        _statModes.Changed += _ => RefreshStats();
+        _duos.RowActivated += r => { if (r.Tag is ValueTuple<string, string> t) OpenSheet(t.Item1, t.Item2); };
+        var bar = Bar(views);
+        bar.Controls.Add(_statModes);
+        return Stack(Heading("Mes stats"), Spacer(6), bar, summary, _weapons, _duos);
     }
 
     static FlowLayoutPanel Bar(Control c)
@@ -550,9 +584,12 @@ public sealed class MainForm : Form
             _t.Store.SaveConfig();
         });
 
-        var start = new ChipBar("En cours", "10 dernières", "Progression", "Cartes", "Historique", "Joueurs", "Agents");
+        var start = new ChipBar("En cours", "10 dernières", "Progression", "Cartes", "Historique", "Joueurs", "Agents", "Stats");
         start.Select(Math.Clamp(cfg.StartPage, 0, StartPages.Length - 1));
         start.Changed += i => { cfg.StartPage = i; _t.Store.SaveConfig(); };
+
+        var colors = new Swatches(Theme.Accents.Select(a => a.color).ToArray(), cfg.Accent);
+        colors.Changed += i => { cfg.Accent = i; _t.Store.SaveConfig(); Theme.SetAccent(i); Invalidate(true); };
 
         _updateBtn.Click += async (_, _) => await UpdateClickAsync();
         _releasesBtn.Click += (_, _) => Updater.OpenReleasesPage();
@@ -574,6 +611,8 @@ public sealed class MainForm : Form
             Switch("Ouvrir avec Valorant", "Looker démarre caché avec Windows et s'affiche quand Valorant se lance.", cfg.OpenWithValorant, v => { cfg.OpenWithValorant = v; AutoStart.Set(v); }),
             Switch("Animation d'ouverture", "L'œil Looker au lancement. Un clic la passe.", cfg.ShowSplash, v => cfg.ShowSplash = v),
             new SettingRow("Onglet d'ouverture", "Affiché au lancement.", start),
+            Group("APPARENCE"),
+            new SettingRow("Couleur de Looker", "Onglet actif et décor de fond.", colors),
             Group("FENÊTRE"),
             Switch("Garder la taille et la position", "Looker se rouvre là où tu l'as laissé.", cfg.KeepWindow, v => cfg.KeepWindow = v),
             Switch("La croix réduit Looker", "Il reste près de l'horloge au lieu de se fermer.", cfg.MinimizeToTray, v => cfg.MinimizeToTray = v),
@@ -594,7 +633,7 @@ public sealed class MainForm : Form
             }
         };
         // Page défilante : tout reste accessible même sur une petite fenêtre
-        var scroll = Stack(new ScrollPage { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 8, 0) }, rows);
+        var scroll = StackIn(new ScrollPage { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 8, 0) }, rows);
         scroll.AutoScrollMinSize = new Size(0, rows.Sum(r => r.Height));
         return Stack(Heading("Réglages"), scroll);
     }
@@ -604,6 +643,7 @@ public sealed class MainForm : Form
     void ShowLive(List<LivePlayer> players, string title)
     {
         _liveTitle.Text = title;
+        ShowAgentTip();
         _finished.Visible = false; _live.Visible = true;
         var myTeam = players.FirstOrDefault(p => p.IsMe)?.TeamId;
         var showOthers = _t.Store.Config.ShowLiveRanks;
@@ -644,6 +684,17 @@ public sealed class MainForm : Form
         _live.SetRows(rows);
     }
 
+    /// <summary>Ton meilleur agent sur la carte de la partie affichée.</summary>
+    void ShowAgentTip()
+    {
+        var map = _t.LiveMap;
+        if (map == null || _t.Me is not { } me) { _agentTip.Visible = false; return; }
+        var games = MyMatches().Where(m => m.MapId == map && Store.StandardQueue(m.Queue)).ToList();
+        if (Bests.Agent(games, me) is { } best)
+            _agentTip.Set(best.agent, $"Ton meilleur agent ici : {_t.Store.Agent(best.agent)}, {best.stats.WinRate:0} % sur {best.stats.Decided} parties");
+        else _agentTip.Visible = false;   // moins de 3 parties avec un même agent
+    }
+
     /// <summary>Fin de partie : les 10 joueurs classés selon leur ACS dans la partie.</summary>
     void ShowFinished(MatchRecord m)
     {
@@ -679,6 +730,7 @@ public sealed class MainForm : Form
             { Accent = ally ? Theme.Ally : Theme.Enemy, Strong = p.Puuid == me, Tag = SheetTag(p.Puuid, name), Banner = p.Agent });
         }
         _finished.SetRows(rows);
+        _agentTip.Visible = false;
         _live.Visible = false; _finished.Visible = true;
     }
 
@@ -722,6 +774,7 @@ public sealed class MainForm : Form
         RefreshLast10();
         RefreshProgress();
         RefreshMoments();
+        RefreshStats();
         RefreshMaps();
         RefreshAgents();
         RefreshHistory();
@@ -769,6 +822,7 @@ public sealed class MainForm : Form
         var list = MyMatches().Take(10).ToList();
         _last10.SetRows(MatchRows(list));
 
+        _form.Set(list.AsEnumerable().Reverse().Select(m => m.WinningTeam == null ? (bool?)null : m.Find(me).TeamId == m.WinningTeam).ToList());
         ShowMyRank(_tRank);
 
         if (list.Count == 0)
@@ -940,6 +994,116 @@ public sealed class MainForm : Form
         _moments.SetRows(rows);
     }
 
+    // ---------- Stats ----------
+
+    void RefreshStats()
+    {
+        var me = _t.Me;
+        var games = MyMatches(_statModes.Selected == 1 ? "competitive" : null).Where(m => Store.StandardQueue(m.Queue)).ToList();
+        ShowRoundStats(games, me);
+        ShowRecords(games, me);
+        ShowActs(games, me);
+        ShowDuos(games, me);
+    }
+
+    void ShowRoundStats(List<MatchRecord> games, string me)
+    {
+        var (d, n) = RoundDetails.Sum(games, me);
+        if (n == 0) foreach (var t in new[] { _sFirst, _sFirstDeath, _sClutch, _sMulti }) t.Set("–", "se remplit avec Valorant ouvert");
+        else
+        {
+            _sFirst.Set(((double)d.FirstKills / n).ToString("0.0", Fr), $"par partie · {d.FirstKills} sur {Plural(n, "partie")}");
+            _sFirstDeath.Set(((double)d.FirstDeaths / n).ToString("0.0", Fr), $"par partie · {d.FirstDeaths} au total");
+            int wins = d.ClutchWins.Sum(), tries = d.ClutchTries.Sum();
+            var best = string.Join(" · ", Enumerable.Range(0, 5).Where(i => d.ClutchWins[i] > 0).Select(i => $"{d.ClutchWins[i]} en 1v{i + 1}"));
+            _sClutch.Set($"{wins} / {tries}", best.Length > 0 ? best : "seul contre un ou plusieurs");
+            _sMulti.Set(d.Multi.Sum().ToString(), $"{d.Multi[0]} triples · {d.Multi[1]} quadruples · {d.Multi[2]} aces");
+        }
+
+        int total = d.Weapons.Values.Sum(w => w.Kills);
+        _weapons.SetRows(d.Weapons.OrderByDescending(w => w.Value.Kills).Select(kv =>
+        {
+            var (id, w) = kv;
+            bool gun = Guid.TryParse(id, out _);
+            var name = id == RoundDetails.Ability ? "Compétences" : id == RoundDetails.Melee ? "Couteau" : _t.Store.WeaponNames.GetValueOrDefault(id, "Arme inconnue");
+            return new CardRow(
+                gun ? new Cell { Image = $"https://media.valorant-api.com/weapons/{id}/killstreamicon.png" } : "",
+                new Cell { Text = name, Bold = true },
+                w.Kills.ToString(),
+                $"{100.0 * w.Kills / total:0} %",
+                gun && w.Hits > 0 ? $"{100.0 * w.Head / w.Hits:0} %" : "–");
+        }).ToList());
+    }
+
+    void ShowRecords(List<MatchRecord> games, string me)
+    {
+        string Where(MatchRecord m) => $"{_t.Store.Map(m.MapId)}, le {m.Start.ToString("d MMM", Fr)}";
+        void Record(StatTile tile, Func<PlayerResult, double> value)
+        {
+            var best = games.MaxBy(m => value(m.Find(me)));
+            if (best == null) tile.Set("–"); else tile.Set(value(best.Find(me)).ToString("0"), Where(best));
+        }
+        Record(_sKills, p => p.Kills);
+        Record(_sAcs, p => p.Acs);
+        Record(_sAdr, p => p.Adr);
+        var (length, last) = Bests.WinStreak(games, me);
+        _sStreak.Set(length > 0 ? Plural(length, "victoire") : "–", last != null ? "jusqu'au " + last.Start.ToString("d MMM", Fr) : "");
+    }
+
+    void ShowActs(List<MatchRecord> games, string me)
+    {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var acts = _t.Store.Acts.Where(a => a.StartMs <= now).TakeLast(2).ToList();
+        if (acts.Count < 2) { _acts.SetRows(new()); return; }
+        var cur = new Totals(games.Where(m => m.StartMs >= acts[1].StartMs), me);
+        var old = new Totals(games.Where(m => m.StartMs >= acts[0].StartMs && m.StartMs < acts[1].StartMs), me);
+        var rows = new List<CardRow> { CardRow.Heading($"{acts[1].Name} ({Plural(cur.Games, "partie")}) comparé à {acts[0].Name} ({Plural(old.Games, "partie")})".ToUpper(Fr), Theme.Muted) };
+        void Line(string name, Func<Totals, double> value, string format, string unit)
+        {
+            double a = value(cur), b = value(old), diff = a - b;
+            string F(double v) => v.ToString(format, Fr) + unit;
+            bool both = cur.Games > 0 && old.Games > 0;
+            bool same = F(Math.Abs(diff)) == F(0);
+            rows.Add(new CardRow(
+                new Cell { Text = name, Bold = true },
+                cur.Games > 0 ? F(a) : "–",
+                old.Games > 0 ? F(b) : "–",
+                !both ? "–" : same ? new Cell { Text = "stable", Color = Theme.Muted } :
+                    new Cell { Text = (diff > 0 ? "+" : "−") + F(Math.Abs(diff)), Color = diff > 0 ? Theme.Win : Theme.Loss }));
+        }
+        Line("Win rate", t => t.WinRate, "0", " %");
+        Line("K/D", t => t.Kd, "0.00", "");
+        Line("ACS", t => t.Acs, "0", "");
+        Line("ADR", t => t.Adr, "0", "");
+        Line("HS %", t => t.HsPct, "0", " %");
+        _acts.SetRows(rows);
+    }
+
+    void ShowDuos(List<MatchRecord> games, string me)
+    {
+        var rows = games
+            .SelectMany(m => m.Find(me) is { PartyId: not null } mine ? m.Players.Where(p => p.Puuid != me && p.PartyId == mine.PartyId).Select(p => (p.Puuid, p.Name, m)) : Enumerable.Empty<(string Puuid, string Name, MatchRecord m)>())
+            .GroupBy(x => x.Puuid)
+            .Select(g => (g.Key, name: _t.Store.Display(g.Key, g.First().Name, me, sameParty: true), s: new Totals(g.Select(x => x.m), me), last: g.Max(x => x.m.StartMs)))
+            // les duos avec assez de parties d'abord : 1 victoire sur 1 ne fait pas un meilleur duo
+            .OrderByDescending(x => x.s.Decided >= Moments.MinGames).ThenByDescending(x => x.s.WinRate).ThenByDescending(x => x.s.Games)
+            .Take(50)
+            .Select(x =>
+            {
+                bool enough = x.s.Decided >= Moments.MinGames;
+                var color = enough ? WrColor(x.s.WinRate) : Theme.Muted;
+                return new CardRow(
+                    new Cell { Text = x.name, Sub = "dernière partie le " + DateTimeOffset.FromUnixTimeMilliseconds(x.last).LocalDateTime.ToString("d MMM", Fr), Bold = true },
+                    x.s.Games.ToString(),
+                    x.s.Decided > 0 ? new Cell { Text = $"{x.s.WinRate:0} %", Pill = true, Color = color } : "–",
+                    $"{x.s.Wins} V - {x.s.Losses} D",
+                    Kd(x.s.Kills, x.s.Deaths),
+                    x.s.Acs.ToString("0"))
+                { Accent = color == Theme.Text ? Theme.Muted : color, Tag = SheetTag(x.Key, x.name) };
+            }).ToList();
+        _duos.SetRows(rows);
+    }
+
     // ---------- Agents ----------
 
     void RefreshAgents()
@@ -1032,7 +1196,7 @@ public sealed class MainForm : Form
     {
         if (played == 0) return "–";
         double pct = 100.0 * won / played;
-        return new Cell { Text = $"{pct:0} %", Sub = $"{won} sur {played} rounds", Color = pct >= 53 ? Theme.Win : pct <= 47 ? Theme.Loss : Theme.Text };
+        return new Cell { Text = $"{pct:0} %", Bar = (float)(pct / 100), Tooltip = $"{won} rounds gagnés sur {played}", Color = pct >= 53 ? Theme.Win : pct <= 47 ? Theme.Loss : Theme.Text };
     }
 
     string QueueFilterId() => _modes.Selected switch

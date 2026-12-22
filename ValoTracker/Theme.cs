@@ -14,6 +14,14 @@ public static class Theme
     public static readonly Color Border2 = Color.FromArgb(58, 76, 94);
     public static readonly Color Border = Color.FromArgb(38, 52, 66);
     public static readonly Color Red = Color.FromArgb(255, 70, 85);      // #FF4655
+    /// <summary>Couleurs de Looker au choix : onglet actif et décor. Le rouge des défaites et des adversaires ne change pas.</summary>
+    public static readonly (string name, Color color)[] Accents =
+    {
+        ("Rouge", Red), ("Orange", Color.FromArgb(226, 112, 38)), ("Rose", Color.FromArgb(222, 72, 148)),
+        ("Violet", Color.FromArgb(146, 92, 236)), ("Bleu", Color.FromArgb(58, 124, 240)), ("Turquoise", Color.FromArgb(18, 146, 150))
+    };
+    public static Color Accent { get; private set; } = Red;
+    public static void SetAccent(int index) { Accent = Accents[Math.Clamp(index, 0, Accents.Length - 1)].color; Backdrop.Reset(); }
     public static readonly Color Text = Color.FromArgb(236, 232, 225);   // #ECE8E1
     public static readonly Color Muted = Color.FromArgb(139, 151, 163);
     public static readonly Color Ally = Color.FromArgb(61, 217, 179);
@@ -123,6 +131,8 @@ public sealed class Cell
     public bool Pill;
     public int Rank;                   // insigne de ce rang devant la pastille (0 = aucun)
     public bool Bold;
+    public float? Bar;                 // barre de 0 à 1 sous le texte, avec un repère à la moitié
+    public string Image;               // petite image web (arme) à la place du texte
     public List<(string agent, string name, string suffix)> Icons;
     public int IconSize = 26;
     public string Badge;               // petite pastille après le texte (ex. groupe)
@@ -417,6 +427,24 @@ public sealed class CardList : Panel
             return;
         }
 
+        if (cell.Image != null && WebImages.Get(cell.Image, 84, 28) is { } picture)
+        {
+            g.DrawImage(picture, r.X, cy - 14, 84, 28);
+            return;
+        }
+
+        if (cell.Bar is { } level)
+        {
+            int bw = Math.Min(120, r.Width - 4);
+            TextRenderer.DrawText(g, cell.Text, Theme.BodyBold, new Rectangle(r.X, cy - 20, r.Width, 20), color, L);
+            var track = new RectangleF(r.X, cy + 5, bw, 8);
+            Theme.FillRound(g, Theme.Border2, track, 4);
+            if (level > 0) Theme.FillRound(g, cell.Color ?? Theme.Muted, new RectangleF(track.X, track.Y, Math.Max(8, bw * Math.Min(1, level)), 8), 4);
+            using var half = new Pen(Theme.Text, 1.5f);
+            g.DrawLine(half, r.X + bw / 2f, track.Y - 3, r.X + bw / 2f, track.Bottom + 3);
+            return;
+        }
+
         if (cell.Icons != null)
         {
             int x = r.X, size = Math.Min(cell.IconSize, r.Height - 6);
@@ -564,7 +592,7 @@ public sealed class NavButton : Control
     public NavGroup Group;
     public bool Active => Group?.Target == this;
 
-    const int Padding0 = 30, PaddingMin = 12;
+    const int Padding0 = 30, PaddingMin = 4;
 
     /// <summary>Resserre les onglets quand la fenêtre est trop étroite pour les montrer tous.</summary>
     public static void Fit(IReadOnlyCollection<NavButton> buttons, int available)
@@ -601,7 +629,7 @@ public sealed class NavButton : Control
         if (Group?.Current is RectangleF cur)
         {
             var local = new RectangleF(cur.X - Left, cur.Y, cur.Width, cur.Height);
-            Theme.FillRound(g, Theme.Red, local, 17);
+            Theme.FillRound(g, Theme.Accent, local, 17);
             cover = Math.Clamp((Math.Min(local.Right, own.Right) - Math.Max(local.Left, own.Left)) / own.Width, 0, 1);
         }
         var baseColor = _hover ? Theme.Text : Theme.Muted;
@@ -934,6 +962,98 @@ public sealed class StatTile : Control
     }
 }
 
+/// <summary>Tes derniers résultats en pastilles, du plus ancien au plus récent.</summary>
+public sealed class FormStrip : Control
+{
+    List<bool?> _results = new();
+    public FormStrip()
+    {
+        Dock = DockStyle.Top; Height = 38;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    }
+
+    /// <summary>true = victoire, false = défaite, null = égalité.</summary>
+    public void Set(List<bool?> results) { _results = results; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Backdrop.Fill(g, this);
+        if (_results.Count == 0) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        const TextFormatFlags C = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+        int x = 4, cy = Height / 2;
+        for (int i = 0; i < _results.Count; i++)
+        {
+            var c = _results[i] switch { true => Theme.Win, false => Theme.Loss, _ => Theme.Muted };
+            var r = new Rectangle(x, cy - 12, 24, 24);
+            Theme.FillRound(g, c, r, 12);
+            TextRenderer.DrawText(g, _results[i] switch { true => "V", false => "D", _ => "N" }, Theme.SmallBold, r, Theme.Bg, C);
+            x += 30;
+        }
+        TextRenderer.DrawText(g, "la plus récente à droite", Theme.Small, new Rectangle(x + 6, 0, 200, Height), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+    }
+}
+
+/// <summary>Conseil d'agent à droite du titre de Partie en cours : icône et phrase.</summary>
+public sealed class AgentTip : Control
+{
+    string _agent;
+    public AgentTip()
+    {
+        Dock = DockStyle.Right; Visible = false;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    }
+
+    public void Set(string agent, string text) { _agent = agent; Text = text; Width = TextRenderer.MeasureText(text, Theme.Body).Width + 72; Visible = true; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Backdrop.Fill(g, this);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.FillRound(g, Theme.Surface, new RectangleF(0, 0, Width - 1, 40), 12);
+        int x = 16;
+        if (AgentIcons.Get(_agent) is { } icon) { g.DrawImage(icon, 12, 5, 30, 30); x = 52; }
+        TextRenderer.DrawText(g, Text, Theme.Body, new Rectangle(x, 0, Width - x - 12, 40), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+}
+
+/// <summary>Choix d'une couleur : une pastille par couleur, un anneau autour de celle choisie.</summary>
+public sealed class Swatches : Control
+{
+    readonly Color[] _colors;
+    int _selected;
+    public event Action<int> Changed;
+
+    public Swatches(Color[] colors, int selected)
+    {
+        _colors = colors; _selected = Math.Clamp(selected, 0, colors.Length - 1); Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        Size = new Size(colors.Length * 36, 34);
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        int i = Math.Clamp(e.X / 36, 0, _colors.Length - 1);
+        if (i == _selected) return;
+        _selected = i; Invalidate(); Changed?.Invoke(i);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Backdrop.Fill(g, this);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        for (int i = 0; i < _colors.Length; i++)
+        {
+            Theme.FillRound(g, _colors[i], new RectangleF(i * 36 + 8, 7, 20, 20), 10);
+            if (i == _selected) using (var pen = new Pen(Theme.Text, 2f)) g.DrawEllipse(pen, i * 36 + 4, 3, 28, 28);
+        }
+    }
+}
+
 /// <summary>Bouton arrondi : vert pour l'action principale, gris sinon.</summary>
 public sealed class VButton : Control
 {
@@ -1023,6 +1143,9 @@ public static class Backdrop
         g.DrawImageUnscaled(bmp, -o.X, -o.Y);
     }
 
+    /// <summary>Oublie le décor : il sera redessiné (changement de couleur).</summary>
+    public static void Reset() { _bmp?.Dispose(); _bmp = null; }
+
     public static Bitmap For(Size s)
     {
         if (s.Width <= 0 || s.Height <= 0) return null;
@@ -1053,7 +1176,7 @@ public static class Backdrop
         using (var path = new GraphicsPath())
         {
             path.AddEllipse(w - gr, -gr, gr * 2, gr * 2);
-            using var pg = new PathGradientBrush(path) { CenterColor = Color.FromArgb(34, Theme.Red), SurroundColors = new[] { Color.FromArgb(0, Theme.Red) } };
+            using var pg = new PathGradientBrush(path) { CenterColor = Color.FromArgb(34, Theme.Accent), SurroundColors = new[] { Color.FromArgb(0, Theme.Accent) } };
             pg.Blend = new Blend { Positions = new[] { 0f, 0.5f, 1f }, Factors = new[] { 0f, 0.35f, 1f } };
             g.FillPath(pg, path);
         }
@@ -1065,7 +1188,7 @@ public static class Backdrop
                 float x0 = -h * 0.2f + i * 26;
                 g.DrawLine(pen, x0, h, x0 + h * 0.55f, h * 0.45f);
             }
-        using (var pen = new Pen(Color.FromArgb(22, Theme.Red), 2f))
+        using (var pen = new Pen(Color.FromArgb(22, Theme.Accent), 2f))
             g.DrawLine(pen, w * 0.08f, h, w * 0.08f + h * 0.30f, h * 0.70f);
 
         // 4. grille de points en haut à droite, qui s'efface
@@ -1091,7 +1214,7 @@ public static class Backdrop
             Corners(10, 10, w - 20, h - 20, 22);
         }
         // chevrons discrets à mi-hauteur sur la droite
-        using (var pen = new Pen(Color.FromArgb(24, Theme.Red), 2f))
+        using (var pen = new Pen(Color.FromArgb(24, Theme.Accent), 2f))
             for (int i = 0; i < 3; i++)
             {
                 float x = w - 30 - i * 11, y = h * 0.5f;

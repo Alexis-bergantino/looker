@@ -74,6 +74,150 @@ public static class Sides
     }
 }
 
+/// <summary>Kills avec une arme, et tirs reçus par les adversaires éliminés avec elle.</summary>
+public sealed class WeaponTally
+{
+    public int Kills { get; set; }
+    public int Head { get; set; }
+    public int Hits { get; set; }
+}
+
+/// <summary>Ce que tu as fait round par round dans une partie : premiers kills, clutchs, multikills et armes.</summary>
+public sealed class RoundDetails
+{
+    /// <summary>Compte concerné.</summary>
+    public string Puuid { get; set; }
+    /// <summary>Rounds lus, 0 = détail pas disponible.</summary>
+    public int Rounds { get; set; }
+    public int FirstKills { get; set; }
+    public int FirstDeaths { get; set; }
+    /// <summary>Situations seul contre 1, 2… 5 adversaires, et celles gagnées.</summary>
+    public int[] ClutchTries { get; set; } = new int[5];
+    public int[] ClutchWins { get; set; } = new int[5];
+    /// <summary>Rounds à 3, 4 et 5 kills ou plus.</summary>
+    public int[] Multi { get; set; } = new int[3];
+    /// <summary>Par arme (uuid), ou Ability / Melee.</summary>
+    public Dictionary<string, WeaponTally> Weapons { get; set; } = new();
+
+    public const string Ability = "ability", Melee = "melee";
+
+    /// <param name="teams">Équipe de chaque joueur de la partie.</param>
+    /// <param name="allKills">Liste des kills de la partie, qui contient aussi les morts sans tueur (spike, chute). Absente : kills de chaque joueur.</param>
+    public static RoundDetails Compute(JsonArray rounds, string me, IReadOnlyDictionary<string, string> teams, JsonArray allKills = null)
+    {
+        var byRound = allKills?.Where(k => k?["round"] != null).ToLookup(k => (int)k["round"]);
+        var d = new RoundDetails { Puuid = me };
+        if (rounds == null || me == null || !teams.TryGetValue(me, out var team)) return d;
+        foreach (var r in rounds)
+        {
+            if (r?["playerStats"] is not JsonArray stats || (string)r["roundResult"] == "Surrendered") continue;
+            d.Rounds++;
+            var source = byRound?.Count > 0 ? byRound[(int?)r["roundNum"] ?? d.Rounds - 1] : stats.SelectMany(s => s?["kills"] as JsonArray ?? new JsonArray());
+            var kills = source
+                .Where(k => (string)k?["victim"] != null)
+                .Select(k => (time: (long?)k["roundTime"] ?? (long?)k["gameTime"] ?? 0, killer: (string)k["killer"], victim: (string)k["victim"], how: k["finishingDamage"]))
+                .OrderBy(k => k.time).ToList();
+            bool Enemies(string a, string b) => a != null && teams.TryGetValue(a, out var ta) && teams.TryGetValue(b, out var tb) && ta != tb;
+
+            var first = kills.FirstOrDefault(k => Enemies(k.killer, k.victim));
+            if (first.killer == me) d.FirstKills++;
+            if (first.victim == me) d.FirstDeaths++;
+
+            // Clutch : le moment où tu te retrouves seul face à au moins un adversaire
+            var alive = teams.Keys.ToHashSet();
+            foreach (var k in kills)
+            {
+                alive.Remove(k.victim);
+                if (!alive.Contains(me)) break;
+                if (alive.Count(p => teams[p] == team) > 1) continue;
+                int enemies = alive.Count(p => teams[p] != team);
+                if (enemies == 0) break;
+                int i = Math.Min(enemies, 5) - 1;
+                d.ClutchTries[i]++;
+                if ((string)r["winningTeam"] == team) d.ClutchWins[i]++;
+                break;
+            }
+
+            var mine = kills.Where(k => k.killer == me && Enemies(me, k.victim)).ToList();
+            if (mine.Count >= 3) d.Multi[Math.Min(mine.Count, 5) - 3]++;
+
+            // Riot donne l'arme du kill mais pas celle de chaque tir : les tirs sont rattachés à l'arme qui a éliminé la cible
+            var hits = stats.FirstOrDefault(s => (string)s?["subject"] == me)?["damage"] as JsonArray;
+            foreach (var k in mine)
+            {
+                var weapon = (string)k.how?["damageType"] switch
+                {
+                    "Weapon" when !string.IsNullOrEmpty((string)k.how["damageItem"]) => ((string)k.how["damageItem"]).ToLowerInvariant(),
+                    "Ability" => Ability, "Melee" => Melee, _ => null
+                };
+                if (weapon == null) continue;
+                if (!d.Weapons.TryGetValue(weapon, out var w)) d.Weapons[weapon] = w = new();
+                w.Kills++;
+                foreach (var h in hits?.Where(h => (string)h?["receiver"] == k.victim) ?? Enumerable.Empty<JsonNode>())
+                {
+                    int head = (int?)h["headshots"] ?? 0;
+                    w.Head += head;
+                    w.Hits += head + ((int?)h["bodyshots"] ?? 0) + ((int?)h["legshots"] ?? 0);
+                }
+            }
+        }
+        return d;
+    }
+
+    /// <summary>Somme de plusieurs parties ; Matches = parties où le détail existe.</summary>
+    public static (RoundDetails sum, int matches) Sum(IEnumerable<MatchRecord> matches, string me)
+    {
+        var t = new RoundDetails { Puuid = me };
+        int n = 0;
+        foreach (var d in matches.Select(m => m.Mine).Where(d => d is { Rounds: > 0 } && d.Puuid == me))
+        {
+            n++;
+            t.Rounds += d.Rounds; t.FirstKills += d.FirstKills; t.FirstDeaths += d.FirstDeaths;
+            for (int i = 0; i < 5; i++) { t.ClutchTries[i] += d.ClutchTries[i]; t.ClutchWins[i] += d.ClutchWins[i]; }
+            for (int i = 0; i < 3; i++) t.Multi[i] += d.Multi[i];
+            foreach (var (id, w) in d.Weapons)
+            {
+                if (!t.Weapons.TryGetValue(id, out var x)) t.Weapons[id] = x = new();
+                x.Kills += w.Kills; x.Head += w.Head; x.Hits += w.Hits;
+            }
+        }
+        return (t, n);
+    }
+}
+
+/// <summary>Un acte de Valorant.</summary>
+public sealed class Act
+{
+    public string Name { get; set; }
+    public long StartMs { get; set; }
+}
+
+public static class Bests
+{
+    /// <summary>Plus longue série de victoires, et sa dernière partie.</summary>
+    public static (int length, MatchRecord last) WinStreak(IEnumerable<MatchRecord> matches, string me)
+    {
+        int run = 0, best = 0;
+        MatchRecord last = null;
+        foreach (var m in matches.OrderBy(m => m.StartMs))
+        {
+            run = m.WinningTeam != null && m.Find(me)?.TeamId == m.WinningTeam ? run + 1 : 0;
+            if (run > best) { best = run; last = m; }
+        }
+        return (best, last);
+    }
+
+    public const int MinMapGames = 3;
+
+    /// <summary>Agent avec lequel tu gagnes le plus parmi ces parties, null s'il n'y en a pas assez avec un même agent.</summary>
+    public static (string agent, Totals stats)? Agent(IEnumerable<MatchRecord> matches, string me) => matches
+        .Where(m => m.Find(me)?.Agent != null).GroupBy(m => m.Find(me).Agent)
+        .Select(g => (agent: g.Key, stats: new Totals(g, me)))
+        .Where(x => x.stats.Decided >= MinMapGames)
+        .OrderByDescending(x => x.stats.WinRate).ThenByDescending(x => x.stats.Decided)
+        .Select(x => ((string, Totals)?)x).FirstOrDefault();
+}
+
 /// <summary>Cumul de tes stats sur un groupe de parties.</summary>
 public sealed class Totals
 {
@@ -93,6 +237,8 @@ public sealed class Totals
     }
 
     public int Decided => Wins + Losses;   // une égalité ne compte pas dans le win rate
+    public double Kd => Deaths > 0 ? (double)Kills / Deaths : Kills;
+    public double HsPct => Shots > 0 ? 100.0 * Head / Shots : 0;
     public double WinRate => Decided > 0 ? 100.0 * Wins / Decided : 0;
     public double Acs => Rounds > 0 ? (double)Score / Rounds : 0;
     public double Adr => Rounds > 0 ? (double)Damage / Rounds : 0;

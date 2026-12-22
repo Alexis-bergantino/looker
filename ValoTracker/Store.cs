@@ -26,6 +26,9 @@ public sealed class Store
     public Dictionary<string, string> MapNames { get; private set; } = new();
     /// <summary>Image en bandeau de chaque carte (mapUrl -> adresse).</summary>
     public Dictionary<string, string> MapImages { get; private set; } = new();
+    public Dictionary<string, string> WeaponNames { get; private set; } = new();
+    /// <summary>Actes, du plus ancien au plus récent (les prochains sont déjà annoncés).</summary>
+    public List<Act> Acts { get; private set; } = new();
     public Config Config { get; private set; } = new();
 
     public void Load()
@@ -46,7 +49,7 @@ public sealed class Store
         }
         Players = Read<Dictionary<string, KnownPlayer>>(PlayersFile) ?? new();
         var assets = Read<Assets>(AssetsFile);
-        if (assets != null) { AgentNames = assets.Agents ?? new(); MapNames = assets.Maps ?? new(); MapImages = assets.MapImages ?? new(); }
+        if (assets != null) { AgentNames = assets.Agents ?? new(); MapNames = assets.Maps ?? new(); MapImages = assets.MapImages ?? new(); WeaponNames = assets.Weapons ?? new(); Acts = assets.Acts ?? new(); }
         Config = Read<Config>(ConfigFile) ?? new Config();
 
         Games = Read<Dictionary<string, PlayerGames>>(GamesFile) ?? new();
@@ -214,7 +217,7 @@ public sealed class Store
     /// <summary>Noms des agents et cartes en français, gardés en cache et rafraîchis tous les 3 jours (nouvel agent, nouvelle carte).</summary>
     public async Task RefreshAssetsAsync(RiotApi api)
     {
-        if (AgentNames.Count > 0 && MapNames.Count > 0 && MapImages.Count > 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(AssetsFile)).TotalDays < 3) return;
+        if (AgentNames.Count > 0 && MapNames.Count > 0 && MapImages.Count > 0 && WeaponNames.Count > 0 && Acts.Count > 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(AssetsFile)).TotalDays < 3) return;
         var a = await api.PublicGetAsync("https://valorant-api.com/v1/agents?isPlayableCharacter=true&language=fr-FR");
         var m = await api.PublicGetAsync("https://valorant-api.com/v1/maps?language=fr-FR");
         if (a?["data"] is JsonArray aa)
@@ -225,7 +228,19 @@ public sealed class Store
             MapNames = maps.ToDictionary(g => g.Key, g => (string)g.First()["displayName"]);
             MapImages = maps.Where(g => g.First()["listViewIcon"] != null).ToDictionary(g => g.Key, g => (string)g.First()["listViewIcon"]);
         }
-        if (a != null && m != null && AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames, MapImages = MapImages });
+        var s = await api.PublicGetAsync("https://valorant-api.com/v1/seasons?language=fr-FR");
+        if (s?["data"] is JsonArray sa)
+            Acts = sa.Where(x => (string)x?["type"] == "EAresSeasonType::Act" && x["startTime"] != null)
+                     .Select(x => new Act { Name = ((string)x["title"] ?? (string)x["displayName"]).Replace(" // ", " · ").Replace("ACT ", "ACTE "), StartMs = DateTimeOffset.Parse((string)x["startTime"], System.Globalization.CultureInfo.InvariantCulture).ToUnixTimeMilliseconds() })
+                     .OrderBy(x => x.StartMs).ToList();
+        // Gros fichier : seulement au début, ou si une nouvelle arme est apparue dans tes parties
+        if (WeaponNames.Count == 0 || Matches.Values.Any(x => x.Mine?.Weapons.Keys.Any(k => Guid.TryParse(k, out _) && !WeaponNames.ContainsKey(k)) == true))
+        {
+            var w = await api.PublicGetAsync("https://valorant-api.com/v1/weapons?language=fr-FR");
+            if (w?["data"] is JsonArray wa)
+                WeaponNames = wa.Where(x => x != null).ToDictionary(x => ((string)x["uuid"]).ToLowerInvariant(), x => (string)x["displayName"]);
+        }
+        if (a != null && m != null && AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames, MapImages = MapImages, Weapons = WeaponNames, Acts = Acts });
     }
 
     sealed class Assets
@@ -233,6 +248,8 @@ public sealed class Store
         public Dictionary<string, string> Agents { get; set; }
         public Dictionary<string, string> Maps { get; set; }
         public Dictionary<string, string> MapImages { get; set; }
+        public Dictionary<string, string> Weapons { get; set; }
+        public List<Act> Acts { get; set; }
     }
 }
 
@@ -258,6 +275,8 @@ public sealed class Config
     public bool OpenWithValorant { get; set; }
     /// <summary>Onglet montré à l'ouverture (0 = Partie en cours, voir MainForm.StartPages).</summary>
     public int StartPage { get; set; }
+    /// <summary>Couleur de Looker (voir Theme.Accents).</summary>
+    public int Accent { get; set; }
     /// <summary>Rang visé (voir Labels.Tier), 0 = pas d'objectif.</summary>
     public int GoalTier { get; set; }
     /// <summary>Départ de la barre de progression vers l'objectif (rang × 100).</summary>

@@ -34,6 +34,7 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
 - **Progression** : courbe du RR sur tes dernières parties classées (survol = détail de chaque partie), RR gagné ou perdu, bilan, meilleur rang atteint. **Objectif de rang** : choisis un rang, Looker estime les victoires qu'il te manque d'après ton RR moyen par victoire et ton rythme récent.
   **Meilleurs moments** : win rate selon l'heure, le jour et après deux défaites d'affilée.
 - **Cartes** : win rate, rounds gagnés en attaque et en défense, bilan, K/D, ACS et HS% sur chaque carte, filtrable par mode.
+- **Stats** : premiers kills et premières morts, clutchs, multikills, records, comparaison avec l'acte précédent, kills et tirs à la tête par arme, meilleurs duos.
 - **Agents** : parties, win rate, bilan, K/D, ACS, ADR et HS% avec chaque agent (sans le combat à mort), filtrable par mode.
 - **Historique** : toutes les parties enregistrées, filtre par mode.
 - **Joueurs** : les joueurs croisés au moins 2 fois, ton bilan avec et contre eux, leur win rate.
@@ -59,7 +60,7 @@ Pas de lecture de la mémoire du jeu, rien n'est envoyé ailleurs : tout est dan
 
 - Valorant fermé : un test de processus toutes les 15 s, zéro réseau.
 - Valorant ouvert : lecture de la présence locale toutes les 5 s ; les serveurs Riot ne sont contactés qu'aux changements d'état. Le win rate et les agents des 10 joueurs se chargent en arrière-plan à la sélection d'agent (une partie déjà téléchargée sert pour tous ses joueurs, et tout est mis en cache 6 h).
-- Attaque / défense des parties enregistrées avant la v2.8 : complétées dans les menus, une toutes les 5 s et 60 au plus par lancement.
+- Attaque / défense, clutchs et armes des parties enregistrées avant la v2.8 : complétées dans les menus, une toutes les 5 s et 60 au plus par lancement.
 - Environ 25 Mo de RAM privée ; la mémoire est rendue au système après le démarrage et quand l'appli passe en arrière-plan.
 
 ## Stack

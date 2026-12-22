@@ -18,6 +18,8 @@ public sealed class Tracker
     public event Action<string> Status;
     public event Action<List<LivePlayer>, string> LiveChanged;   // joueurs, titre (carte / phase)
     public event Action MatchesChanged;
+    /// <summary>Carte de la partie affichée, null hors des modes classiques.</summary>
+    public string LiveMap { get; private set; }
     public event Action ValorantStarted;
     /// <summary>Valorant s'est fermé ; paramètre = début de la session (ms Unix).</summary>
     public event Action<long> SessionEnded;
@@ -161,7 +163,7 @@ public sealed class Tracker
             Status?.Invoke($"Connecté ({Api.Region.ToUpperInvariant()}).");
         }
 
-        if (!_historySynced) { _historySynced = true; await SyncHistoryAsync(20); await SyncRrAsync(); QueueMissingSides(); }
+        if (!_historySynced) { _historySynced = true; await SyncHistoryAsync(20); await SyncRrAsync(); QueueMissingDetails(); }
         if (Demo && !_demoDone) await RunDemoAsync();
 
         var state = await Api.GetLoopStateAsync();
@@ -200,7 +202,7 @@ public sealed class Tracker
             await LoadPregameAsync();
         }
 
-        if (state == "MENUS" && !_pendingSync) await FillSidesAsync();
+        if (state == "MENUS" && !_pendingSync) await FillDetailsAsync();
 
         // Après une partie, l'historique Riot met parfois un moment à se mettre à jour.
         if (_pendingSync && DateTime.UtcNow >= _nextSync)
@@ -229,6 +231,7 @@ public sealed class Tracker
         {
             Puuid = p.Puuid, TeamId = p.TeamId, AgentId = p.Agent, IsMe = p.Puuid == Me, Level = 0
         }).ToList();
+        LiveMap = last.MapId;
         await FillLiveAsync(players);
         var title = $"Démo · {Store.Map(last.MapId)}";
         LiveChanged?.Invoke(players, title);
@@ -247,6 +250,7 @@ public sealed class Tracker
         _liveMatchId = null; // on rechargera la vraie partie au passage en INGAME
         var team = (string)m["AllyTeam"]?["TeamID"];
         var players = ParsePlayers(m["AllyTeam"]?["Players"], _ => team);
+        LiveMap = (string)m["MapID"];
         await FillLiveAsync(players);
         var title = $"Sélection d'agent · {Store.Map((string)m["MapID"])}";
         LiveChanged?.Invoke(players, title);
@@ -263,6 +267,9 @@ public sealed class Tracker
         _liveMatchId = id;
         _finishedMatchId = id;
         var players = ParsePlayers(m["Players"], p => (string)p["TeamID"]);
+        // combat à mort, escalade… : le meilleur agent sur la carte n'y veut rien dire
+        var mode = (string)m["ModeID"];
+        LiveMap = mode == null || mode.Contains("/Bomb/") || mode.Contains("Swiftplay") ? (string)m["MapID"] : null;
         await FillLiveAsync(players);
         var title = $"En partie · {Store.Map((string)m["MapID"])}";
         LiveChanged?.Invoke(players, title);
@@ -573,7 +580,7 @@ public sealed class Tracker
             if (id == null || Store.Matches.ContainsKey(id)) continue;
             var d = await Api.GetMatchDetailsAsync(id);
             if (d == null) continue;
-            var rec = ParseMatch(d);
+            var rec = ParseMatch(d, Me);
             if (rec == null) continue;
             foreach (var p in rec.Players) Store.RememberPlayer(p.Puuid, p.Name, null);
             Store.SaveMatch(rec);
@@ -598,33 +605,36 @@ public sealed class Tracker
         return added;
     }
 
-    // ---------- Attaque / défense des parties déjà enregistrées ----------
+    // ---------- Détail des rounds des parties déjà enregistrées ----------
 
-    const int SidesPerSession = 60;
-    readonly Queue<string> _sidesToFill = new();
+    const int DetailsPerSession = 60;
+    readonly Queue<string> _detailsToFill = new();
 
-    /// <summary>Parties enregistrées par une ancienne version, sans les rounds de chaque côté : les plus récentes d'abord.</summary>
-    void QueueMissingSides()
+    /// <summary>Parties enregistrées par une ancienne version, sans le détail des rounds : les plus récentes d'abord.</summary>
+    void QueueMissingDetails()
     {
-        _sidesToFill.Clear();
+        _detailsToFill.Clear();
         foreach (var m in Store.Matches.Values
-                     .Where(m => m.Sides == null && Store.StandardQueue(m.Queue) && m.Find(Me ?? "") != null)
-                     .OrderByDescending(m => m.StartMs).Take(SidesPerSession))
-            _sidesToFill.Enqueue(m.MatchId);
+                     .Where(m => (m.Sides == null || m.Mine?.Puuid != Me) && Store.StandardQueue(m.Queue) && m.Find(Me ?? "") != null)
+                     .OrderByDescending(m => m.StartMs).Take(DetailsPerSession))
+            _detailsToFill.Enqueue(m.MatchId);
     }
 
     /// <summary>Complète une seule partie par tour de boucle, dans les menus : aucune requête de plus pendant une partie.</summary>
-    async Task FillSidesAsync()
+    async Task FillDetailsAsync()
     {
-        if (!_sidesToFill.TryDequeue(out var id) || !Store.Matches.TryGetValue(id, out var m)) return;
+        if (!_detailsToFill.TryDequeue(out var id) || !Store.Matches.TryGetValue(id, out var m)) return;
         var d = await Api.GetMatchDetailsAsync(id);
-        if (d == null && Api.LastStatus != 404) { _sidesToFill.Clear(); return; }   // panne ou limite : on reprendra au prochain lancement
-        m.Sides = (d == null ? null : ParseMatch(d)?.Sides) ?? new();               // 404 : partie trop ancienne, on n'y revient plus
+        if (d == null && Api.LastStatus != 404) { _detailsToFill.Clear(); return; }   // panne ou limite : on reprendra au prochain lancement
+        var fresh = d == null ? null : ParseMatch(d, Me);
+        m.Sides = fresh?.Sides ?? m.Sides ?? new();      // 404 : partie trop ancienne, on n'y revient plus
+        m.Mine = fresh?.Mine ?? new RoundDetails { Puuid = Me };
         Store.SaveMatch(m);
-        if (_sidesToFill.Count % 10 == 0) MatchesChanged?.Invoke();
+        if (_detailsToFill.Count % 10 == 0) MatchesChanged?.Invoke();
     }
 
-    internal static MatchRecord ParseMatch(JsonNode d)
+    /// <param name="me">Joueur dont on garde le détail round par round (null = personne).</param>
+    internal static MatchRecord ParseMatch(JsonNode d, string me = null)
     {
         var info = d["matchInfo"];
         if (info == null) return null;
@@ -688,6 +698,8 @@ public sealed class Tracker
                             }
                     }
         rec.Sides = Sides.Compute(d["roundResults"] as JsonArray, rec.Queue, id => byId.TryGetValue(id, out var p) ? p.TeamId : null);
+        if (me != null && Store.StandardQueue(rec.Queue))
+            rec.Mine = RoundDetails.Compute(d["roundResults"] as JsonArray, me, rec.Players.ToDictionary(p => p.Puuid, p => p.TeamId ?? ""), d["kills"] as JsonArray);
         return rec;
     }
 

@@ -37,6 +37,8 @@ public sealed class MatchRecord
     public List<PlayerResult> Players { get; set; } = new();
     /// <summary>Rounds attaque / défense par équipe. Null = partie d'une ancienne version, vide = pas disponible.</summary>
     public Dictionary<string, SideTally> Sides { get; set; }
+    /// <summary>Ton détail round par round. Null = pas encore lu.</summary>
+    public RoundDetails Mine { get; set; }
 
     public DateTime Start => DateTimeOffset.FromUnixTimeMilliseconds(StartMs).LocalDateTime;
     public PlayerResult Find(string puuid) => Players.FirstOrDefault(p => p.Puuid == puuid);
