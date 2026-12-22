@@ -50,6 +50,7 @@ public sealed class KnownPlayer
 /// <summary>Évolution du RR après une partie classée.</summary>
 public sealed class RrPoint
 {
+    public string Puuid { get; set; }   // compte concerné (null = enregistré par une ancienne version)
     public string MatchId { get; set; }
     public long StartMs { get; set; }
     public string Map { get; set; }
@@ -83,8 +84,8 @@ public sealed class LivePlayer
     public int PartySize;
     public double Kd = -1;      // K/D récent (-1 = inconnu)
     public double Acs = -1;
-    public bool Smurf;
-    public List<SkinInfo> Skins;  // skins équipés (null = pas encore connus)          // petit niveau de compte + très grosses stats récentes
+    public bool Smurf;          // petit niveau de compte + très grosses stats récentes
+    public List<SkinInfo> Skins;  // skins équipés (null = pas encore connus)
 }
 
 /// <summary>Une partie d'un joueur quelconque, réduite à ce qu'il faut pour son win rate et ses agents.</summary>
@@ -93,6 +94,7 @@ public sealed class AgentGame
     public string MatchId { get; set; }
     public string Agent { get; set; }
     public bool Won { get; set; }
+    public bool Draw { get; set; }
     public string PartyId { get; set; }
     public long StartMs { get; set; }
     public string Queue { get; set; }

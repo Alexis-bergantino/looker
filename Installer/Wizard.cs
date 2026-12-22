@@ -364,7 +364,7 @@ sealed class Wizard : Form
             if (problem != null) { err.Text = problem; return; }
             _dir = dir;
             page.Controls.Remove(_desktop);
-            Run(false, true);
+            Run(false);
         };
         return Buttons(page, back, go);
     }
@@ -389,7 +389,7 @@ sealed class Wizard : Form
             g.DrawRectangle(pen, r.X + 16, r.Y + 17, 12, 15);
         }) { Location = new Point(0, 200) };
         _desktop.Location = new Point(4, 300); _desktop.BackColor = UI.Bg;
-        repair.Click += (_, _) => { page.Controls.Remove(_desktop); Run(false, true); };
+        repair.Click += (_, _) => { page.Controls.Remove(_desktop); Run(false); };
         remove.Click += (_, _) => { page.Controls.Remove(_desktop); Show(UninstallPage()); };
         page.Controls.AddRange(new Control[] { repair, remove, _desktop });
         var cancel = new RButton("Fermer", false);
@@ -410,7 +410,7 @@ sealed class Wizard : Form
         var cancel = new RButton("Annuler", false);
         cancel.Click += (_, _) => { if (_mode == "uninstall") Close(); else { page.Controls.Remove(_wipe); Show(ChoicePage()); } };
         var go = new RButton("Désinstaller");
-        go.Click += (_, _) => { page.Controls.Remove(_wipe); Run(true, false); };
+        go.Click += (_, _) => { page.Controls.Remove(_wipe); Run(true); };
         return Buttons(page, cancel, go);
     }
 
@@ -444,7 +444,7 @@ sealed class Wizard : Form
     }
 
     /// <summary>Lance l'opération en arrière-plan avec une page de progression animée.</summary>
-    void Run(bool uninstall, bool launchAfter)
+    void Run(bool uninstall)
     {
         _step = _steps.Length - 2;
         _progress = _shownProgress = 0; _progressText = "Préparation…"; _working = true; _error = null;

@@ -21,7 +21,6 @@ public sealed class SkinInfo
 public sealed class SkinCatalog
 {
     public DateTime Updated { get; set; }
-    public Dictionary<string, string> Weapons { get; set; } = new();
     public Dictionary<string, SkinEntry> Skins { get; set; } = new();
     public Dictionary<string, string> Chromas { get; set; } = new();   // chroma → image
     public Dictionary<string, TierEntry> Tiers { get; set; } = new();
@@ -45,22 +44,20 @@ public sealed class SkinCatalog
     static string Get(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    public static async Task<SkinCatalog> DownloadAsync(RiotApi api)
+    public static async Task<SkinCatalog> DownloadAsync()
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var cat = new SkinCatalog { Updated = DateTime.UtcNow };
-        using (var tiers = JsonDocument.Parse(await http.GetStringAsync("https://valorant-api.com/v1/contenttiers?language=fr-FR")))
+        using (var tiers = JsonDocument.Parse(await Web.Http.GetStringAsync("https://valorant-api.com/v1/contenttiers?language=fr-FR")))
             foreach (var t in tiers.RootElement.GetProperty("data").EnumerateArray())
                 cat.Tiers[Get(t, "uuid")] = new TierEntry
                 {
                     Name = Get(t, "displayName"), Color = Get(t, "highlightColor"),
                     Rank = t.TryGetProperty("rank", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : 0
                 };
-        using (var weapons = JsonDocument.Parse(await http.GetStringAsync("https://valorant-api.com/v1/weapons?language=fr-FR")))
+        using (var weapons = JsonDocument.Parse(await Web.Http.GetStringAsync("https://valorant-api.com/v1/weapons?language=fr-FR")))
             foreach (var w in weapons.RootElement.GetProperty("data").EnumerateArray())
             {
                 var wid = Get(w, "uuid");
-                cat.Weapons[wid] = Get(w, "displayName");
                 if (!w.TryGetProperty("skins", out var skins)) continue;
                 foreach (var s in skins.EnumerateArray())
                 {
@@ -80,10 +77,10 @@ public sealed class SkinCatalog
         return cat;
     }
 
-    /// <summary>Lit le loadout d'un joueur (core-game/…/loadouts) et renvoie ses skins sur les armes montrées.</summary>
     /// <summary>Passe à true si un skin absent du catalogue a été rencontré (nouveau bundle).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool UnknownSeen;
 
+    /// <summary>Lit le loadout d'un joueur (core-game/…/loadouts) et renvoie ses skins sur les armes montrées.</summary>
     public List<SkinInfo> Read(JsonElement items)
     {
         var list = new List<SkinInfo>();
@@ -119,7 +116,6 @@ public static class WebImages
     static readonly string Dir = Path.Combine(Store.Dir, "img");
     static readonly Dictionary<string, Image> Cache = new();
     static readonly HashSet<string> Pending = new();
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     public static event Action Updated;
 
     static string Key(string url) => Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(url)))[..16];
@@ -129,7 +125,11 @@ public static class WebImages
     {
         if (string.IsNullOrEmpty(url) || !url.StartsWith("https://media.valorant-api.com/")) return null;
         var key = Key(url) + $"_{w}x{h}";
-        lock (Cache) if (Cache.TryGetValue(key, out var img)) return img;
+        lock (Cache)
+        {
+            if (Cache.TryGetValue(key, out var img)) return img;
+            if (Pending.Contains(key)) return null;
+        }
         var file = Path.Combine(Dir, Key(url) + ".png");
         if (File.Exists(file))
         {
@@ -141,12 +141,11 @@ public static class WebImages
         {
             try
             {
-                Directory.CreateDirectory(Dir);
-                if (!File.Exists(file)) await File.WriteAllBytesAsync(file, await Http.GetByteArrayAsync(url));
-                var im = Load(file, w, h);
-                if (im != null) { lock (Cache) Cache[key] = im; Updated?.Invoke(); }
+                var im = await Web.LoadOrDownloadAsync(url, file, f => Load(f, w, h));
+                lock (Cache) Cache[key] = im;
+                Updated?.Invoke();
             }
-            catch (Exception ex) { Store.Log("image " + url + " : " + ex.Message); }
+            catch (Exception ex) { Store.Log("image " + url + " : " + ex.Message); Web.RetryLater(Pending, Cache, key); }
         });
         return null;
     }

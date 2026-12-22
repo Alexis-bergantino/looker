@@ -15,7 +15,6 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
-    <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\looker.ico</ApplicationIcon>

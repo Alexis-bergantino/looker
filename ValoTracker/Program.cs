@@ -12,6 +12,10 @@ static class Program
         if (!first && !Environment.GetCommandLineArgs().Contains("--test")) { showSignal.Set(); return; }
 
         ApplicationConfiguration.Initialize();
+        // Une erreur imprévue est notée dans log.txt au lieu d'arrêter Looker en pleine partie.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Store.Log("erreur : " + e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Store.Log("erreur fatale : " + e.ExceptionObject);
         var render = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--render-splash="));
         if (render != null)
         {

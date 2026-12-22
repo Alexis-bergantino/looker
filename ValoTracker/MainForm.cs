@@ -25,12 +25,10 @@ public sealed class MainForm : Form
     readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(26, 8, 26, 4) };
     readonly FlowLayoutPanel _nav = new();
     readonly NavGroup _navGroup = new();
-    readonly List<string> _warmup = new();
     readonly List<(NavButton btn, Control page)> _pages = new();
 
     // Partie en cours
     readonly Label _liveTitle = Heading("Pas de partie en cours");
-    readonly Label _liveHint = Hint("Lance une partie : la liste se remplit dès la sélection d'agent, puis le win rate et les meilleurs agents de chacun arrivent joueur par joueur.");
     readonly CardList _finished = new(("#", 54), ("", 60), ("Joueur", 250), ("K / D / A", 140), ("ACS", 90), ("ADR", 80), ("HS %", 70), ("Rang", 150)) { Visible = false };
     readonly CardList _live = new(("", 60), ("Joueur", 220), ("Rang actuel", 140), ("Pic", 120), ("Win rate", 110), ("Top 3 agents", 200), ("Skins", 300)) { RowHeight = 60 };
 
@@ -93,8 +91,11 @@ public sealed class MainForm : Form
     void ShowUpdate(Updater.Result r)
     {
         _update = r;
-        _t.Store.Config.LastUpdateCheck = DateTime.UtcNow;
-        _t.Store.SaveConfig();
+        if (r.State != Updater.State.Error)   // GitHub injoignable : on réessaiera au prochain lancement
+        {
+            _t.Store.Config.LastUpdateCheck = DateTime.UtcNow;
+            _t.Store.SaveConfig();
+        }
         _updateLabel.Text = r.Message;
         _updateLabel.ForeColor = r.State == Updater.State.Available ? Theme.Win : r.State == Updater.State.UpToDate ? Theme.Text : Theme.Muted;
         _updateBtn.Text = r.State == Updater.State.Available ? $"Installer la version {r.Latest}" : "Rechercher une mise à jour";
@@ -106,6 +107,10 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
+        // Avant de construire les pages : Réglages lit et modifie cette configuration.
+        _t.Store.Load();
+        _t.Store.Config.OpenWithValorant = AutoStart.IsEnabled() ?? _t.Store.Config.OpenWithValorant;
+
         Text = "Looker";
         Width = 1240; Height = 760;
         MinimumSize = new Size(980, 560);
@@ -131,7 +136,7 @@ public sealed class MainForm : Form
         _live.Empty = "En attente d'une partie…";
         MakeSeeThrough(this);
         var pageArg = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--page="));
-        ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi < _pages.Count ? pi : 0);
+        ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi >= 0 && pi < _pages.Count ? pi : 0);
 
         _tray.Icon = Brand.AppIcon;
         _tray.Text = "Looker";
@@ -154,7 +159,6 @@ public sealed class MainForm : Form
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
 
-        _t.Store.Load();
         _t.Demo = Environment.GetCommandLineArgs().Contains("--demo");
         var di = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--demo-index="));
         if (di != null) int.TryParse(di[13..], out _t.DemoIndex);
@@ -179,7 +183,6 @@ public sealed class MainForm : Form
         if (bmp != null) e.Graphics.DrawImageUnscaled(bmp, 0, 0); else base.OnPaintBackground(e);
     }
 
-
     /// <summary>Crée d'avance les fenêtres Windows d'un onglet caché (lire Handle suffit).</summary>
     static void CreateHandles(Control c)
     {
@@ -203,20 +206,7 @@ public sealed class MainForm : Form
         // Une fois l'interface affichée, on rend au système la mémoire du démarrage.
         BeginInvoke(new Action(Theme.TrimMemory));
         if (!TestMode && _t.Store.Config.DailyUpdateCheck && (DateTime.UtcNow - _t.Store.Config.LastUpdateCheck).TotalHours >= 24)
-            BeginInvoke(new Action(async () =>
-            {
-                var r = await Updater.CheckAsync();
-                if (IsDisposed) return;
-                ShowUpdate(r);
-                if (r.State == Updater.State.Available)
-                {
-                    _status.Text = $"Nouvelle version {r.Latest} disponible : Réglages > Installer la version {r.Latest}.";
-                    // Pas de fenêtre par-dessus le jeu : en partie ou caché, juste une notification
-                    bool inGame = System.Diagnostics.Process.GetProcessesByName("VALORANT-Win64-Shipping").Length > 0;
-                    if (Visible && !inGame) await OfferUpdateAsync();
-                    else _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible : ouvre Looker > Réglages > Installer.", ToolTipIcon.None);
-                }
-            }));
+            BeginInvoke(new Action(async () => await DailyUpdateCheckAsync()));
         // Préchauffage au repos : on prépare les onglets cachés un par un (fenêtres Windows, icônes d'agents),
         // pour que la première ouverture de chaque onglet soit instantanée. Un seul passage, puis plus rien.
         if (!Environment.GetCommandLineArgs().Contains("--no-warmup")) BeginInvoke(new Action(async () =>
@@ -230,47 +220,11 @@ public sealed class MainForm : Form
                 if (pg.Visible) continue;
                 // affiché une fois sous l'onglet courant (donc invisible à l'écran) puis recaché :
                 // la mise en page et la création des contrôles sont faites ici, pas au premier clic
-                var swW = Stopwatch.StartNew();
                 CreateHandles(pg);
                 pg.SendToBack(); pg.Visible = true; pg.Visible = false;
-                _warmup.Add($"préchauffage onglet {i} : {swW.ElapsedMilliseconds} ms");
             }
             Theme.TrimMemory();   // rend au système la mémoire temporaire du préchauffage
         }));
-        // Test : durée du premier affichage de chaque onglet (puis du deuxième), écrite dans un fichier
-        var timeFile = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--time-pages="))?[13..];
-        if (TestMode && timeFile != null)
-            BeginInvoke(new Action(async () =>
-            {
-                await Task.Delay(1500);
-                var lines = new List<string>();
-                for (int pass = 1; pass <= 2; pass++)
-                    for (int i = 0; i < _pages.Count; i++)
-                    {
-                        var sw = Stopwatch.StartNew();
-                        ShowPage(i); var tShow = sw.ElapsedMilliseconds; Update();
-                        lines.Add($"passe {pass} onglet {i} : {sw.ElapsedMilliseconds} ms (affichage {tShow} ms, dessin {sw.ElapsedMilliseconds - tShow} ms)");
-                    }
-                File.WriteAllLines(timeFile, lines.Concat(_warmup));
-                _quitting = true; Close();
-            }));
-        // Test : images figées du glissement de la pastille (Partie en cours -> Historique)
-        var navDir = Environment.GetCommandLineArgs().FirstOrDefault(a => a.StartsWith("--render-nav="))?[13..];
-        if (TestMode && navDir != null)
-            BeginInvoke(new Action(() =>
-            {
-                ShowPage(0);
-                _navGroup.FixedProgress = null;
-                ShowPage(4);
-                foreach (var p in new[] { 0.0, 0.15, 0.3, 0.5, 0.75, 1.0 })
-                {
-                    _navGroup.FixedProgress = p;
-                    using var bmp = new Bitmap(_nav.Width, _nav.Height);
-                    _nav.DrawToBitmap(bmp, new Rectangle(0, 0, _nav.Width, _nav.Height));
-                    bmp.Save(Path.Combine(navDir, $"nav_{p:0.00}.png"));
-                }
-                _quitting = true; Close();
-            }));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-sheet") && _t.Me != null)
             BeginInvoke(new Action(() => OpenSheet(_t.Me, "Moi")));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-finished") && (MyMatches().FirstOrDefault(m => m.Players.Count >= 10) ?? MyMatches().FirstOrDefault()) is { } lastM)
@@ -287,6 +241,26 @@ public sealed class MainForm : Form
         {
             var last = MyMatches().FirstOrDefault();
             if (last != null) SessionRecap.TryShow(_t.Store, _t.Me, last.StartMs - 3 * 3_600_000L);
+        }
+    }
+
+    async Task DailyUpdateCheckAsync()
+    {
+        try
+        {
+            var r = await Updater.CheckAsync();
+            if (IsDisposed) return;
+            ShowUpdate(r);
+            if (r.State != Updater.State.Available) return;
+            _status.Text = $"Nouvelle version {r.Latest} disponible : Réglages > Installer la version {r.Latest}.";
+            // Pas de fenêtre par-dessus le jeu : en partie ou caché, juste une notification
+            if (Visible && !Tracker.ValorantRunning()) await OfferUpdateAsync();
+            else _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible : ouvre Looker > Réglages > Installer.", ToolTipIcon.None);
+        }
+        catch (Exception ex)
+        {
+            Store.Log("mise à jour : " + ex.Message);
+            if (!IsDisposed) _status.Text = _updateLabel.Text = "Mise à jour impossible : " + ex.Message;
         }
     }
 
@@ -360,10 +334,7 @@ public sealed class MainForm : Form
     void ShowPage(int index)
     {
         _navGroup.Select(_pages[index].btn);
-        for (int i = 0; i < _pages.Count; i++)
-        {
-            _pages[i].page.Visible = i == index;
-        }
+        for (int i = 0; i < _pages.Count; i++) _pages[i].page.Visible = i == index;
     }
 
     static Label Heading(string text) => new()
@@ -374,12 +345,6 @@ public sealed class MainForm : Form
     static Label Hint(string text) => new()
     {
         Text = text, Font = Theme.Body, ForeColor = Theme.Muted, Dock = DockStyle.Top, Height = 36, TextAlign = ContentAlignment.MiddleLeft
-    };
-
-    static ComboBox DarkCombo(int width) => new()
-    {
-        DropDownStyle = ComboBoxStyle.DropDownList, Width = width, FlatStyle = FlatStyle.Flat,
-        BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body, Margin = new Padding(0, 4, 0, 0)
     };
 
     static CardList MatchList() => new(("", 64), ("Carte", 210), ("Résultat", 150), ("K / D / A", 140), ("ACS", 90), ("ADR", 90), ("HS %", 70))
@@ -445,7 +410,10 @@ public sealed class MainForm : Form
         sync.Click += async (_, _) =>
         {
             if (!_t.Api.Connected) { _status.Text = "Lance Valorant pour récupérer l'historique."; return; }
-            sync.Enabled = false; await _t.SyncHistoryAsync(20); sync.Enabled = true;
+            sync.Enabled = false;
+            try { await _t.SyncHistoryAsync(20); }
+            catch (Exception ex) { _status.Text = "Historique indisponible : " + ex.Message; }
+            finally { sync.Enabled = true; }
         };
         bar.Controls.Add(_modes);
         bar.Controls.Add(sync);
@@ -514,7 +482,7 @@ public sealed class MainForm : Form
         actions.Controls.Add(quit);
 
         var open = new VButton("Ouvrir le dossier des données") { Secondary = true, Margin = Padding.Empty };
-        open.Click += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", Store.Dir) { UseShellExecute = true });
+        open.Click += (_, _) => Process.Start(new ProcessStartInfo(Store.Dir) { UseShellExecute = true });
         actions.Controls.Add(open);
         flow.Controls.Add(actions);
 
@@ -541,7 +509,6 @@ public sealed class MainForm : Form
     {
         _liveTitle.Text = title;
         _finished.Visible = false; _live.Visible = true;
-        _liveHint.Text = $"Win rate et meilleurs agents sur les 10 dernières parties classiques de chacun. « SMURF ? » = compte de niveau {Tracker.SmurfMaxLevel} ou moins avec de très grosses stats. Clique sur un joueur pour sa fiche.";
         var myTeam = players.FirstOrDefault(p => p.IsMe)?.TeamId;
         var showOthers = _t.Store.Config.ShowLiveRanks;
         var rows = new List<CardRow>();
@@ -591,7 +558,6 @@ public sealed class MainForm : Form
         m.RoundsWon.TryGetValue(mine.TeamId ?? "", out var a);
         var b = m.RoundsWon.Where(x => x.Key != mine.TeamId).Select(x => x.Value).DefaultIfEmpty(0).Max();
         _liveTitle.Text = $"Fin de partie · {_t.Store.Map(m.MapId)} · {(draw ? "Égalité" : won ? "Victoire" : "Défaite")} {a}-{b}";
-        _liveHint.Text = "Classement des 10 joueurs selon leur ACS (score de combat moyen) dans cette partie. Clique sur un joueur pour sa fiche.";
 
         var ranked = m.Players.OrderByDescending(p => p.Acs).ThenByDescending(p => p.Kills).ToList();
         var otherBest = ranked.FirstOrDefault(p => p.TeamId != ranked[0].TeamId);
@@ -740,7 +706,7 @@ public sealed class MainForm : Form
 
     void RefreshProgress()
     {
-        var pts = _t.Store.Rr.OrderBy(p => p.StartMs).TakeLast(40).ToList();
+        var pts = _t.Store.Rr.Where(p => p.Puuid == null || p.Puuid == _t.Me).OrderBy(p => p.StartMs).TakeLast(40).ToList();
         if (TestMode && Environment.GetCommandLineArgs().Contains("--fake-rr") && pts.Count == 0)
         {
             // Données fictives, uniquement pour tester l'affichage de la courbe.
@@ -760,7 +726,9 @@ public sealed class MainForm : Form
         // Bouclier de rang : défaite annoncée par Riot mais rang et RR inchangés
         for (int i = 1; i < pts.Count; i++)
         {
-            pts[i].RealDelta = pts[i].Value - pts[i - 1].Value;
+            // Écart énorme avec le RR annoncé = nouvel acte ou parties manquantes entre les deux : on garde le chiffre de Riot
+            int delta = pts[i].Value - pts[i - 1].Value;
+            pts[i].RealDelta = Math.Abs(delta - pts[i].Earned) <= 50 ? delta : null;
             if (pts[i].Earned < 0 && pts[i].RealDelta > pts[i].Earned) pts[i].Shield = true;
         }
         int sum = pts[^1].Value - (pts[0].Value - (pts[0].Shield ? 0 : pts[0].Earned));

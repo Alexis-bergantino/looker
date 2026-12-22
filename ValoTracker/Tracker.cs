@@ -32,6 +32,7 @@ public sealed class Tracker
         var pts = arr.Where(x => x != null).Select(x => new RrPoint
         {
             MatchId = (string)x["MatchID"],
+            Puuid = Api.Puuid,
             StartMs = (long?)x["MatchStartTime"] ?? 0,
             Map = (string)x["MapID"],
             Tier = (int?)x["TierAfterUpdate"] ?? 0,
@@ -55,9 +56,13 @@ public sealed class Tracker
         if (_finishedMatchId != null && Store.Matches.TryGetValue(_finishedMatchId, out var m))
         {
             _finishedMatchId = null;
+            if (_state is "PREGAME" or "INGAME") return;   // une nouvelle partie est déjà affichée
+            _statsCts?.Cancel();                           // sinon l'ancienne liste pourrait revenir par-dessus
             MatchFinished?.Invoke(m);
         }
     }
+    bool _initialized;         // pseudo, acte et rang lus depuis la connexion
+    bool _pregameLoaded;
     bool _historySynced;
     bool _pendingSync;
     int _syncAttempts;
@@ -79,7 +84,7 @@ public sealed class Tracker
     /// <summary>PUUID du joueur local (connu même quand Valorant est fermé, une fois vu une fois).</summary>
     public string Me => Api.Puuid ?? Store.Config.MyPuuid;
 
-    static bool ValorantRunning()
+    public static bool ValorantRunning()
     {
         var p = Process.GetProcessesByName("VALORANT-Win64-Shipping");
         var running = p.Length > 0;
@@ -104,6 +109,7 @@ public sealed class Tracker
             _sessionStartMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             ValorantStarted?.Invoke();
         }
+        if (!running && _wasRunning) { _statsCts?.Cancel(); _state = null; }
         if (!running && _wasRunning && Api.Connected)
         {
             // Valorant vient de se fermer : le client Riot répond encore en général,
@@ -117,7 +123,7 @@ public sealed class Tracker
         _wasRunning = running;
         if (!running)
         {
-            if (Api.Connected) { Api.Reset(); _state = null; _liveMatchId = null; _historySynced = false; }
+            Api.Reset(); _state = null; _liveMatchId = null; _historySynced = _initialized = _pendingSync = false;
             IntervalMs = 15000;
             Status?.Invoke("En attente de Valorant… (aucune requête réseau)");
             if (Demo && !_demoDone) await RunDemoAsync();
@@ -130,12 +136,16 @@ public sealed class Tracker
             Status?.Invoke("Connexion au client Riot local…");
             Api.FallbackRegion = Store.Config.Region;
             if (!await Api.ConnectAsync()) { Status?.Invoke("Client Riot pas encore prêt, nouvel essai bientôt."); return; }
+        }
+        if (!_initialized)
+        {
             await Store.RefreshAssetsAsync(Api);
             if (Store.Config.MyPuuid != Api.Puuid) { Store.Config.MyPuuid = Api.Puuid; Store.SaveConfig(); MatchesChanged?.Invoke(); }
             if (Store.Config.Region != Api.Region) { Store.Config.Region = Api.Region; Store.SaveConfig(); }
             foreach (var kv in await Api.GetNamesAsync(new[] { Api.Puuid })) Store.RememberPlayer(kv.Key, kv.Value, null); // ton propre pseudo
-            _actId = await Api.GetCurrentActIdAsync();
+            _actId = await Api.GetCurrentActIdAsync() ?? _actId;
             await RefreshMyRankAsync();
+            _initialized = true;
             Status?.Invoke($"Connecté ({Api.Region.ToUpperInvariant()}).");
         }
 
@@ -150,7 +160,7 @@ public sealed class Tracker
             {
                 if (await Api.GetCoreGameMatchIdAsync() != null) state = "INGAME";
                 else if (await Api.GetPregameMatchIdAsync() != null) state = "PREGAME";
-                else state = "MENUS";
+                else state = Api.LastStatus == 404 ? "MENUS" : _state;   // 404 = pas en partie ; autre chose = panne passagère
             }
             else state = _state;
         }
@@ -159,6 +169,7 @@ public sealed class Tracker
         {
             var previous = _state;
             _state = state;
+            _pregameLoaded = false;
             if (state == "PREGAME") await LoadPregameAsync();
             else if (state == "INGAME") await LoadCoreGameAsync();
             else if (state == "MENUS")
@@ -172,6 +183,10 @@ public sealed class Tracker
         {
             await LoadCoreGameAsync();
         }
+        else if (state == "PREGAME" && !_pregameLoaded)
+        {
+            await LoadPregameAsync();
+        }
 
         // Après une partie, l'historique Riot met parfois un moment à se mettre à jour.
         if (_pendingSync && DateTime.UtcNow >= _nextSync)
@@ -179,7 +194,9 @@ public sealed class Tracker
             var added = await SyncHistoryAsync(5);
             _syncAttempts++;
             if (added > 0) { await RefreshMyRankAsync(); await SyncRrAsync(); }
-            if (added > 0 || _syncAttempts >= 14) _pendingSync = false;   // ~12 min de tentatives
+            // fini quand la partie suivie est arrivée (ou qu'une autre a déjà commencé)
+            bool arrived = _finishedMatchId == null || _finishedMatchId == _liveMatchId;
+            if ((added > 0 && arrived) || _syncAttempts >= 14) _pendingSync = false;   // ~12 min de tentatives
             else _nextSync = DateTime.UtcNow.AddSeconds(_syncAttempts < 6 ? 30 : 60);
         }
     }
@@ -212,11 +229,10 @@ public sealed class Tracker
         if (id == null) return;
         var m = await Api.GetPregameMatchAsync(id);
         if (m == null) return;
+        _pregameLoaded = true;
         _liveMatchId = null; // on rechargera la vraie partie au passage en INGAME
         var team = (string)m["AllyTeam"]?["TeamID"];
-        var players = new List<LivePlayer>();
-        if (m["AllyTeam"]?["Players"] is JsonArray arr)
-            foreach (var p in arr) players.Add(ParseLive(p, team));
+        var players = ParsePlayers(m["AllyTeam"]?["Players"], _ => team);
         await FillLiveAsync(players);
         var title = $"Sélection d'agent · {Store.Map((string)m["MapID"])}";
         LiveChanged?.Invoke(players, title);
@@ -232,9 +248,7 @@ public sealed class Tracker
         if (m == null) return;
         _liveMatchId = id;
         _finishedMatchId = id;
-        var players = new List<LivePlayer>();
-        if (m["Players"] is JsonArray arr)
-            foreach (var p in arr) players.Add(ParseLive(p, (string)p?["TeamID"]));
+        var players = ParsePlayers(m["Players"], p => (string)p["TeamID"]);
         await FillLiveAsync(players);
         var title = $"En partie · {Store.Map((string)m["MapID"])}";
         LiveChanged?.Invoke(players, title);
@@ -249,7 +263,7 @@ public sealed class Tracker
     {
         try
         {
-            var cat = await Store.SkinsAsync(Api);
+            var cat = await Store.SkinsAsync();
             if (cat == null) return;
             var j = await Api.RemoteGetAsync($"{Api.Glz}/core-game/v1/matches/{matchId}/loadouts");
             if (j == null) return;
@@ -268,13 +282,18 @@ public sealed class Tracker
                 // Skin inconnu (nouveau bundle) : on recharge le catalogue tout de suite, une seule fois par partie.
                 // (pas plus d'une fois toutes les 6 h, au cas où un identifiant ne serait jamais dans le catalogue)
                 if (!cat.UnknownSeen || pass == 1 || (DateTime.UtcNow - cat.Updated).TotalHours < 6) break;
-                cat = await Store.SkinsAsync(Api, force: true);
+                cat = await Store.SkinsAsync(force: true);
                 if (cat == null) break;
             }
         }
         catch (Exception ex) { Store.Log("skins : " + ex.Message); }
         finally { Theme.TrimMemory(); } // rend la mémoire du catalogue au système
     }
+
+    List<LivePlayer> ParsePlayers(JsonNode list, Func<JsonNode, string> team) =>
+        list is JsonArray arr
+            ? arr.Where(p => (string)p?["Subject"] != null).Select(p => ParseLive(p, team(p))).ToList()
+            : new List<LivePlayer>();
 
     LivePlayer ParseLive(JsonNode p, string team) => new()
     {
@@ -408,6 +427,7 @@ public sealed class Tracker
         _statsCts?.Cancel();
         var cts = _statsCts = new CancellationTokenSource();
         var ui = SynchronizationContext.Current;
+        var showOthers = Store.Config.ShowLiveRanks;
         // D'abord ce qu'on a déjà en cache (gratuit), puis on complète en arrière-plan.
         foreach (var p in players) ApplyGames(p);
         LiveChanged?.Invoke(players, title);
@@ -418,20 +438,21 @@ public sealed class Tracker
                 foreach (var p in players)
                 {
                     if (cts.IsCancellationRequested) return;
-                    if (!p.IsMe && p.Incognito) continue;
-                    if (await LoadRecentGamesAsync(p.Puuid, cts.Token))
-                    {
-                        ApplyGames(p);
-                        ui?.Post(_ => { if (!cts.IsCancellationRequested) LiveChanged?.Invoke(players, title); }, null);
-                    }
+                    if (!p.IsMe && (p.Incognito || !showOthers)) continue;
+                    if (await LoadRecentGamesAsync(p.Puuid, cts.Token)) ApplyGames(p);
+                    if (p.Games < 0) p.Games = 0;   // rien trouvé : « – » plutôt que « chargement… » sans fin
+                    ui?.Post(_ => { if (!cts.IsCancellationRequested) LiveChanged?.Invoke(players, title); }, null);
                 }
-                Store.SaveGames();
                 if (cts.IsCancellationRequested) return;
                 await ComputePartiesAsync(players);
                 ui?.Post(_ => { if (!cts.IsCancellationRequested) LiveChanged?.Invoke(players, title); }, null);
             }
             catch (OperationCanceledException) { }
-            catch { }
+            catch (Exception ex) { Store.Log("stats en partie : " + ex.Message); }
+            finally
+            {
+                try { Store.SaveGames(); } catch (Exception ex) { Store.Log("games.json : " + ex.Message); }
+            }
         });
     }
 
@@ -441,7 +462,7 @@ public sealed class Tracker
         var games = Store.RecentGames(p.Puuid, 20);
         if (games.Count == 0) return;
         var recent = games.Take(RecentGames).ToList();
-        p.Games = recent.Count;
+        p.Games = recent.Count(g => !g.Draw);   // une égalité ne compte ni comme victoire ni comme défaite
         p.Wins = recent.Count(g => g.Won);
         p.TopAgents = games
             .GroupBy(g => g.Agent)
@@ -462,7 +483,7 @@ public sealed class Tracker
                   && (p.Kd >= 1.5 || p.Acs >= 280);
     }
 
-    public const int SmurfMaxLevel = 50;
+    const int SmurfMaxLevel = 50;
 
     /// <summary>
     /// Charge les dernières parties "classiques" d'un joueur (count au maximum).
@@ -478,6 +499,7 @@ public sealed class Tracker
         var h = await Api.GetHistoryAsync(puuid, 0, Math.Min(25, count + 10));
         if (h?["History"] is not JsonArray arr) return false;
         int fetched = 0;
+        bool failed = false;
         foreach (var e in arr)
         {
             ct.ThrowIfCancellationRequested();
@@ -489,7 +511,8 @@ public sealed class Tracker
             lock (Store.GamesLock) known = _fetchedDetails.Contains(id);
             if (known || Store.HasGame(puuid, id)) continue;
             var d = await Api.GetMatchDetailsAsync(id);
-            lock (Store.GamesLock) _fetchedDetails.Add(id);
+            if (d == null && Api.LastStatus != 404) failed = true;   // raté (réseau, limite de requêtes) : on pourra redemander
+            else lock (Store.GamesLock) _fetchedDetails.Add(id);
             var rec = d == null ? null : ParseMatch(d);
             if (rec != null) Store.AddGamesFrom(rec);
             await Task.Delay(300, ct);
@@ -497,8 +520,11 @@ public sealed class Tracker
         lock (Store.GamesLock)
         {
             if (!Store.Games.TryGetValue(puuid, out var pg)) Store.Games[puuid] = pg = new PlayerGames();
-            pg.UpdatedUtc = DateTime.UtcNow;
-            pg.Depth = Math.Max(pg.Depth, count);
+            if (!failed)
+            {
+                pg.UpdatedUtc = DateTime.UtcNow;
+                pg.Depth = Math.Max(pg.Depth, count);
+            }
             return pg.Games.Count > 0;
         }
     }
@@ -514,6 +540,7 @@ public sealed class Tracker
         _mmrCache[puuid] = (DateTime.UtcNow, r.now, r.peak, r.rr);
         return r;
     }
+
     // ---------- Historique ----------
 
     /// <summary>Récupère les dernières parties absentes du stockage local. Renvoie le nombre ajouté.</summary>
@@ -548,17 +575,14 @@ public sealed class Tracker
         if (missing.Count > 0)
         {
             foreach (var kv in await Api.GetNamesAsync(missing)) Store.RememberPlayer(kv.Key, kv.Value, null);
-            added = Math.Max(added, 0);
-            Store.SavePlayers();
-            MatchesChanged?.Invoke();
         }
-        if (added > 0) { Store.SavePlayers(); MatchesChanged?.Invoke(); }
+        if (added > 0 || missing.Count > 0) { Store.SavePlayers(); MatchesChanged?.Invoke(); }
         Status?.Invoke(added > 0 ? $"{added} nouvelle(s) partie(s) enregistrée(s)." : "Historique à jour.");
         CheckFinished();
         return added;
     }
 
-    static MatchRecord ParseMatch(JsonNode d)
+    internal static MatchRecord ParseMatch(JsonNode d)
     {
         var info = d["matchInfo"];
         if (info == null) return null;
@@ -571,10 +595,12 @@ public sealed class Tracker
             Queue = (string)info["queueID"],
             IsRanked = (bool?)info["isRanked"] ?? false,
         };
+        if (!Guid.TryParse(rec.MatchId, out _)) return null;   // sert de nom de fichier
         if (d["teams"] is JsonArray teams)
             foreach (var t in teams)
             {
-                var tid = (string)t["teamId"];
+                var tid = (string)t?["teamId"];
+                if (tid == null) continue;
                 rec.RoundsWon[tid] = (int?)t["roundsWon"] ?? 0;
                 if ((bool?)t["won"] == true) rec.WinningTeam = tid;
             }
@@ -583,6 +609,7 @@ public sealed class Tracker
         if (d["players"] is JsonArray players)
             foreach (var p in players)
             {
+                if (p == null) continue;
                 var s = p["stats"];
                 var pr = new PlayerResult
                 {
@@ -608,7 +635,7 @@ public sealed class Tracker
                 if (r?["playerStats"] is JsonArray ps)
                     foreach (var st in ps)
                     {
-                        if (!byId.TryGetValue((string)st["subject"] ?? "", out var pr)) continue;
+                        if (!byId.TryGetValue((string)st?["subject"] ?? "", out var pr)) continue;
                         if (st["damage"] is JsonArray dmg)
                             foreach (var x in dmg)
                             {
@@ -631,7 +658,7 @@ public sealed class Tracker
         {
             var me = m.Find(Me ?? "");
             var o = m.Find(puuid);
-            if (me == null || o == null || puuid == me.Puuid) continue;
+            if (me == null || o == null || puuid == me.Puuid || m.WinningTeam == null) continue;
             bool won = me.TeamId == m.WinningTeam;
             if (o.TeamId == me.TeamId) { with++; if (won) withWins++; }
             else { vs++; if (won) vsWins++; }

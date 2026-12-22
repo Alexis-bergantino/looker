@@ -28,7 +28,6 @@ public static class Theme
     public static readonly Font Title = new(Display, 17f, FontStyle.Bold);
     public static readonly Font Section = new(Display, 10f, FontStyle.Bold);
     public static readonly Font Big = new(Display, 22f, FontStyle.Bold);
-    public static readonly Font Huge = new(Display, 30f, FontStyle.Bold);
 
     public static Color TierColor(int t) => t switch
     {
@@ -220,13 +219,6 @@ public sealed class CardList : Panel
 
     protected override void OnScroll(ScrollEventArgs se) { base.OnScroll(se); Invalidate(); }
     protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(); }
-
-    int RowTop(int index)
-    {
-        int y = HeaderH;
-        for (int i = 0; i < index; i++) y += _rows[i].Section != null ? SectionH : RowHeight + Gap;
-        return y + AutoScrollPosition.Y;
-    }
 
     int HitTest(int mouseY)
     {
@@ -430,7 +422,10 @@ public sealed class CardList : Panel
             TextRenderer.DrawText(g, text, Theme.SmallBold, new Rectangle(bx + pad, br.Y, size.Width + 4, br.Height), bc,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             bx += br.Width + 6;
-        }    }
+        }
+    }
+
+    protected override void Dispose(bool disposing) { if (disposing) _tip.Dispose(); base.Dispose(disposing); }
 }
 
 // ================== Navigation, tuiles, boutons ==================
@@ -448,15 +443,13 @@ public sealed class NavGroup
     readonly System.Diagnostics.Stopwatch _clock = new();
     NavButton _target;
     RectangleF _from;
-    /// <summary>Test : fige l'avancement du glissement (0 à 1).</summary>
-    public double? FixedProgress;
 
     public NavGroup() { _timer.Tick += (_, _) => { if (Progress >= 1) _timer.Stop(); Repaint(); }; }
 
     public void Add(NavButton b) { _buttons.Add(b); b.Group = this; }
     public NavButton Target => _target;
 
-    double Progress => FixedProgress ?? (_clock.IsRunning ? Math.Min(1, _clock.Elapsed.TotalSeconds / Duration) : 1);
+    double Progress => _clock.IsRunning ? Math.Min(1, _clock.Elapsed.TotalSeconds / Duration) : 1;
 
     static RectangleF PillOf(NavButton b) => new(b.Left + 2, 13, b.Width - Gap - 4, 34);
 
@@ -474,10 +467,10 @@ public sealed class NavGroup
         }
     }
 
-    public void Select(NavButton b, bool animate = true)
+    public void Select(NavButton b)
     {
         if (b == _target) return;
-        if (animate && _target != null && _target.IsHandleCreated)
+        if (_target != null && _target.IsHandleCreated)
         {
             _from = Current ?? PillOf(_target);
             _clock.Restart();

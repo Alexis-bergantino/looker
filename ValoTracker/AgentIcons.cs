@@ -12,7 +12,6 @@ public static class AgentIcons
     static readonly string Dir = Path.Combine(Store.Dir, "agents");
     static readonly Dictionary<string, Image> Cache = new();
     static readonly HashSet<string> Pending = new();
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
     /// <summary>Déclenché (hors thread UI) quand une nouvelle icône est disponible.</summary>
     public static event Action Updated;
@@ -21,7 +20,11 @@ public static class AgentIcons
     {
         if (!Guid.TryParse(agentId, out var guid)) return null;
         var id = guid.ToString("D");
-        lock (Cache) if (Cache.TryGetValue(id, out var img)) return img;
+        lock (Cache)
+        {
+            if (Cache.TryGetValue(id, out var img)) return img;
+            if (Pending.Contains(id)) return null;
+        }
 
         var file = Path.Combine(Dir, id + ".png");
         if (File.Exists(file))
@@ -35,13 +38,11 @@ public static class AgentIcons
         {
             try
             {
-                Directory.CreateDirectory(Dir);
-                var bytes = await Http.GetByteArrayAsync($"https://media.valorant-api.com/agents/{id}/displayicon.png");
-                await File.WriteAllBytesAsync(file, bytes);
-                var im = Load(file);
-                if (im != null) { lock (Cache) Cache[id] = im; Updated?.Invoke(); }
+                var im = await Web.LoadOrDownloadAsync($"https://media.valorant-api.com/agents/{id}/displayicon.png", file, Load);
+                lock (Cache) Cache[id] = im;
+                Updated?.Invoke();
             }
-            catch (Exception ex) { Store.Log($"icône {id} : {ex.Message}"); /* on affichera le nom à la place */ }
+            catch (Exception ex) { Store.Log($"icône {id} : {ex.Message}"); Web.RetryLater(Pending, Cache, id); /* en attendant, on affiche le nom */ }
         });
         return null;
     }
@@ -93,9 +94,9 @@ public static class AgentBanners
 {
     static readonly string Dir = Path.Combine(Store.Dir, "agents");
     static readonly string ColorsFile = Path.Combine(Dir, "colors.json");
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     static readonly Dictionary<string, Image> Portraits = new();
     static readonly HashSet<string> Pending = new();
+    static readonly object ColorsLock = new();
     static Dictionary<string, string> _colors;
     static bool _colorsFetched;
 
@@ -130,7 +131,7 @@ public static class AgentBanners
 
     static Color? ColorOf(string id)
     {
-        lock (Pending)
+        lock (ColorsLock)
         {
             _colors ??= ReadColors();
             if (_colors.TryGetValue(id, out var hex) && TryParse(hex, out var c)) return c;
@@ -141,7 +142,7 @@ public static class AgentBanners
         {
             try
             {
-                using var doc = System.Text.Json.JsonDocument.Parse(await Http.GetStringAsync("https://valorant-api.com/v1/agents?isPlayableCharacter=true"));
+                using var doc = System.Text.Json.JsonDocument.Parse(await Web.Http.GetStringAsync("https://valorant-api.com/v1/agents?isPlayableCharacter=true"));
                 var map = new Dictionary<string, string>();
                 foreach (var a in doc.RootElement.GetProperty("data").EnumerateArray())
                     if (a.TryGetProperty("backgroundGradientColors", out var cols) && cols.ValueKind == System.Text.Json.JsonValueKind.Array && cols.GetArrayLength() > 0)
@@ -149,7 +150,7 @@ public static class AgentBanners
                 if (map.Count == 0) return;
                 Directory.CreateDirectory(Dir);
                 await File.WriteAllTextAsync(ColorsFile, System.Text.Json.JsonSerializer.Serialize(map));
-                lock (Pending) _colors = map;
+                lock (ColorsLock) _colors = map;
                 Updated?.Invoke();
             }
             catch (Exception ex) { Store.Log("couleurs agents : " + ex.Message); }
@@ -179,19 +180,19 @@ public static class AgentBanners
         lock (Portraits)
         {
             if (Portraits.TryGetValue(key, out var img)) return img;
+            if (Pending.Contains(key)) return null;
             if (File.Exists(file)) { var im = Bake(file, h); if (im != null) { Portraits[key] = im; return im; } }
-            if (!Pending.Add(key)) return null;
+            Pending.Add(key);
         }
         _ = Task.Run(async () =>
         {
             try
             {
-                Directory.CreateDirectory(Dir);
-                if (!File.Exists(file)) await File.WriteAllBytesAsync(file, await Http.GetByteArrayAsync($"https://media.valorant-api.com/agents/{id}/killfeedportrait.png"));
-                var im = Bake(file, h);
-                if (im != null) { lock (Portraits) Portraits[key] = im; Updated?.Invoke(); }
+                var im = await Web.LoadOrDownloadAsync($"https://media.valorant-api.com/agents/{id}/killfeedportrait.png", file, f => Bake(f, h));
+                lock (Portraits) Portraits[key] = im;
+                Updated?.Invoke();
             }
-            catch (Exception ex) { Store.Log($"portrait {id} : {ex.Message}"); }
+            catch (Exception ex) { Store.Log($"portrait {id} : {ex.Message}"); Web.RetryLater(Pending, Portraits, key); }
         });
         return null;
     }
@@ -216,7 +217,7 @@ public static class AgentBanners
             System.Runtime.InteropServices.Marshal.Copy(data.Scan0, px, 0, px.Length);
             for (int x = 0; x < w; x++)
             {
-                double k = (double)x / (w - 1);
+                double k = (double)x / Math.Max(1, w - 1);
                 double a = 0.55 * k * k * (3 - 2 * k);     // transparent à gauche, 55 % à droite
                 for (int y = 0; y < h; y++) { int i = y * data.Stride + x * 4 + 3; px[i] = (byte)(px[i] * a); }
             }

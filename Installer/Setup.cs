@@ -22,6 +22,7 @@ static class Program
         string mode = Has("/uninstall") ? "uninstall" : Has("/repair") ? "repair" : null;
         if (Has("/quiet"))
         {
+            int code = 0;
             try
             {
                 if (mode == "uninstall") Installer.Uninstall(false, (_, _) => { });
@@ -31,10 +32,12 @@ static class Program
                     var dir = dirArg != null ? Installer.Normalize(dirArg[5..]) : Installer.InstalledDir ?? Installer.DefaultDir;
                     Installer.Install(dir, Installer.InstalledDir == null || Installer.HasDesktopShortcut, (_, _) => { });
                 }
-                if (Has("/relaunch") && File.Exists(Installer.Exe)) Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true });
-                return 0;
             }
-            catch { return 1; }
+            catch { code = 1; }
+            // Même si la mise à jour a échoué, on rouvre Looker (il a été fermé pour l'installation).
+            try { if (Has("/relaunch") && File.Exists(Installer.Exe)) Process.Start(new ProcessStartInfo(Installer.Exe) { UseShellExecute = true }); }
+            catch { code = 1; }
+            return code;
         }
         Application.Run(new Wizard(mode));
         return 0;
@@ -129,9 +132,16 @@ static class Installer
         var res = asm.GetManifestResourceNames().Where(n => n.StartsWith("app/")).ToList();
         for (int i = 0; i < res.Count; i++)
         {
-            using var src = asm.GetManifestResourceStream(res[i]);
-            using var dst = File.Create(Path.Combine(dir, res[i][4..]));
-            src.CopyTo(dst);
+            // Copie à côté puis remplacement : un fichier de l'appli n'est jamais laissé à moitié écrit
+            var target = Path.Combine(dir, res[i][4..]);
+            var tmp = target + ".new";
+            try
+            {
+                using (var src = asm.GetManifestResourceStream(res[i]))
+                using (var dst = File.Create(tmp)) src.CopyTo(dst);
+                File.Move(tmp, target, true);
+            }
+            finally { TryDelete(tmp); }
             progress("Copie des fichiers…", 0.2 + 0.4 * (i + 1) / res.Count);
         }
         var uninstaller = Path.Combine(dir, "LookerSetup.exe");
@@ -204,8 +214,14 @@ static class Installer
         if (selfInside)
         {
             // L'installateur ne peut pas s'effacer pendant qu'il tourne : Windows s'en charge juste après.
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & del /f /q \"{self}\" & rmdir \"{dir}\"")
-            { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+            // Chemins passés en variables (jamais collés dans la commande) et lancement depuis System32 :
+            // aucun faux cmd.exe ou timeout.exe posé à côté ne peut être exécuté, et le dossier n'est pas « en cours d'utilisation ».
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                "/d /c timeout /t 2 /nobreak >nul & del /f /q \"%LOOKER_SELF%\" & rmdir \"%LOOKER_DIR%\"")
+            { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
+            psi.Environment["LOOKER_SELF"] = self;
+            psi.Environment["LOOKER_DIR"] = dir;
+            Process.Start(psi);
         }
         else try { if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir); } catch { }
     }

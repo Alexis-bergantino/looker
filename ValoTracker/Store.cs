@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace ValoTracker;
 
-/// <summary>Stockage local en fichiers JSON dans %APPDATA%\ValoTracker. Rien n'est envoyé ailleurs.</summary>
+/// <summary>Stockage local en fichiers JSON dans %APPDATA%\Looker. Rien n'est envoyé ailleurs.</summary>
 public sealed class Store
 {
     static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -38,7 +38,7 @@ public sealed class Store
             try
             {
                 var m = JsonSerializer.Deserialize<MatchRecord>(File.ReadAllText(f), Opt);
-                if (m?.MatchId != null) Matches[m.MatchId] = m;
+                if (m is { MatchId: not null, Players: not null, RoundsWon: not null }) Matches[m.MatchId] = m;
             }
             catch { /* fichier corrompu : ignoré */ }
         }
@@ -49,7 +49,7 @@ public sealed class Store
 
         Games = Read<Dictionary<string, PlayerGames>>(GamesFile) ?? new();
         var cutoff = DateTimeOffset.UtcNow.AddDays(-60).ToUnixTimeMilliseconds();
-        foreach (var k in Games.Where(kv => kv.Value.Games.All(g => g.StartMs < cutoff)).Select(kv => kv.Key).ToList())
+        foreach (var k in Games.Where(kv => kv.Value?.Games == null || kv.Value.Games.All(g => g.StartMs < cutoff)).Select(kv => kv.Key).ToList())
             Games.Remove(k);
         foreach (var m in Matches.Values) AddGamesFrom(m);
         Rr = Read<List<RrPoint>>(RrFile) ?? new();
@@ -58,14 +58,14 @@ public sealed class Store
     // ---------- Catalogue des skins ----------
     static readonly string SkinsFile = Path.Combine(Dir, "skins.json");
     SkinCatalog _skins;
-    public async Task<SkinCatalog> SkinsAsync(RiotApi api, bool force = false)
+    public async Task<SkinCatalog> SkinsAsync(bool force = false)
     {
         _skins ??= Read<SkinCatalog>(SkinsFile);
         if (force || _skins == null || _skins.Skins.Count == 0 || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
         {
             try
             {
-                var fresh = await SkinCatalog.DownloadAsync(api);
+                var fresh = await SkinCatalog.DownloadAsync();
                 if (fresh.Skins.Count > 0) { _skins = fresh; Write(SkinsFile, fresh); }
             }
             catch (Exception ex) { Log("catalogue skins : " + ex.Message); }
@@ -81,7 +81,12 @@ public sealed class Store
     {
         bool changed = false;
         foreach (var p in points)
-            if (p.MatchId != null && !Rr.Any(x => x.MatchId == p.MatchId)) { Rr.Add(p); changed = true; }
+        {
+            if (p.MatchId == null) continue;
+            var known = Rr.Find(x => x.MatchId == p.MatchId);
+            if (known == null) { Rr.Add(p); changed = true; }
+            else if (known.Puuid == null && p.Puuid != null) { known.Puuid = p.Puuid; changed = true; }   // point d'une ancienne version
+        }
         if (changed)
         {
             Rr = Rr.OrderBy(x => x.StartMs).TakeLast(500).ToList();
@@ -100,7 +105,7 @@ public sealed class Store
             AddGame(p.Puuid, new AgentGame
             {
                 MatchId = m.MatchId, StartMs = m.StartMs, Queue = m.Queue, Map = m.MapId, Agent = p.Agent,
-                Won = p.TeamId == m.WinningTeam, PartyId = p.PartyId, K = p.Kills, D = p.Deaths, A = p.Assists,
+                Won = m.WinningTeam != null && p.TeamId == m.WinningTeam, Draw = m.WinningTeam == null, PartyId = p.PartyId, K = p.Kills, D = p.Deaths, A = p.Assists,
                 Score = p.Score, Rounds = p.Rounds, MyRounds = mine, TheirRounds = theirs
             });
         }
@@ -158,14 +163,19 @@ public sealed class Store
         Write(Path.Combine(MatchDir, m.MatchId + ".json"), m);
     }
 
+    static readonly object LogLock = new();
+
     /// <summary>Petit journal d'erreurs (log.txt), limité à ~200 Ko.</summary>
     public static void Log(string msg)
     {
         try
         {
             var f = Path.Combine(Dir, "log.txt");
-            if (File.Exists(f) && new FileInfo(f).Length > 200_000) File.Delete(f);
-            File.AppendAllText(f, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {msg}{Environment.NewLine}");
+            lock (LogLock)
+            {
+                if (File.Exists(f) && new FileInfo(f).Length > 200_000) File.Delete(f);
+                File.AppendAllText(f, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {msg}{Environment.NewLine}");
+            }
         }
         catch { }
     }
@@ -191,16 +201,16 @@ public sealed class Store
         if (sameParty) return blank ? "Coéquipier de groupe" : name;
         if (k?.Incognito == true) return "Joueur masqué";
         // Riot anonymise tous les pseudos dans l'historique : on n'a le nom que si on l'a vu en partie (pseudo visible).
-        return string.IsNullOrEmpty(name) || name == "#" ? "Pseudo inconnu" : name;
+        return blank ? "Pseudo inconnu" : name;
     }
 
     public string Agent(string id) => id != null && AgentNames.TryGetValue(id.ToLowerInvariant(), out var n) ? n : "?";
     public string Map(string mapId) => mapId != null && MapNames.TryGetValue(mapId, out var n) ? n : mapId?.Split('/').LastOrDefault() ?? "?";
 
-    /// <summary>Noms des agents et cartes en français, téléchargés une fois depuis valorant-api.com puis mis en cache.</summary>
-    public async Task RefreshAssetsAsync(RiotApi api, bool force = false)
+    /// <summary>Noms des agents et cartes en français, gardés en cache et rafraîchis tous les 3 jours (nouvel agent, nouvelle carte).</summary>
+    public async Task RefreshAssetsAsync(RiotApi api)
     {
-        if (!force && AgentNames.Count > 0 && MapNames.Count > 0) return;
+        if (AgentNames.Count > 0 && MapNames.Count > 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(AssetsFile)).TotalDays < 3) return;
         var a = await api.PublicGetAsync("https://valorant-api.com/v1/agents?isPlayableCharacter=true&language=fr-FR");
         var m = await api.PublicGetAsync("https://valorant-api.com/v1/maps?language=fr-FR");
         if (a?["data"] is JsonArray aa)
@@ -209,7 +219,7 @@ public sealed class Store
             MapNames = ma.Where(x => x?["mapUrl"] != null)
                          .GroupBy(x => (string)x["mapUrl"])
                          .ToDictionary(g => g.Key, g => (string)g.First()["displayName"]);
-        if (AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames });
+        if (a != null && m != null && AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames });
     }
 
     sealed class Assets

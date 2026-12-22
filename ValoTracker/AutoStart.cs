@@ -11,6 +11,13 @@ public static class AutoStart
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Name = "Looker";
 
+    /// <summary>État réel dans Windows, ou null s'il est illisible.</summary>
+    public static bool? IsEnabled()
+    {
+        try { using var k = Registry.CurrentUser.OpenSubKey(Key); return k?.GetValue(Name) != null; }
+        catch { return null; }
+    }
+
     public static void Set(bool enabled)
     {
         try

@@ -33,7 +33,7 @@ public sealed class SessionRecap : Form
         }
         var rrPts = store.Rr.Where(p => matches.Any(m => m.MatchId == p.MatchId)).ToList();
         _hasRr = rrPts.Count > 0;
-        _rr = rrPts.Sum(p => p.Earned);
+        _rr = rrPts.Sum(p => p.Shield && p.Earned < 0 ? 0 : p.Earned);   // défaite absorbée par le bouclier : 0 RR
         var best = matches.OrderByDescending(m => m.Find(me).Acs).First();
         var bp = best.Find(me);
         _bestAgent = bp.Agent;

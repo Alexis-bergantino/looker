@@ -69,9 +69,12 @@ public sealed class PlayerSheet : Form
             var rank = await _t.GetRankAsync(_puuid);
             if (IsDisposed) return;
             if (rank is { } rk) _tRank.Set(Labels.Tier(rk.now), (rk.rr >= 0 && rk.now > 2 ? $"{rk.rr} RR  ·  " : "") + "pic " + Labels.Tier(rk.peak), Theme.TierColor(rk.now));
-            if (_t.Api.Connected) await _t.LoadRecentGamesAsync(_puuid, _cts.Token, Depth);
+            if (_t.Api.Connected)
+            {
+                await _t.LoadRecentGamesAsync(_puuid, _cts.Token, Depth);
+                await Task.Run(_t.Store.SaveGames);   // gros fichier : écrit hors du thread de l'interface
+            }
             if (IsDisposed) return;
-            _t.Store.SaveGames();
             Fill();
         }
         catch (OperationCanceledException) { }
@@ -87,48 +90,56 @@ public sealed class PlayerSheet : Form
         _hint.Visible = games.Count == 0;
         if (_tRank.Value == "–") _tRank.Set("–", _t.Api.Connected ? "" : "Valorant fermé");
 
-        int w = games.Count(g => g.Won);
-        double wr = games.Count > 0 ? 100.0 * w / games.Count : 0;
+        int w = games.Count(g => g.Won), decided = games.Count(g => !g.Draw);
+        double wr = decided > 0 ? 100.0 * w / decided : 0;
         int k = stats.Sum(g => g.K), d = stats.Sum(g => g.D);
         double kd = d > 0 ? (double)k / d : k;
         _tGames.Set(games.Count.ToString(), $"{w} victoires");
-        _tWr.Set(games.Count > 0 ? $"{wr:0} %" : "–", "", games.Count > 0 ? WrColor(wr) : null);
+        _tWr.Set(decided > 0 ? $"{wr:0} %" : "–", "", decided > 0 ? WrColor(wr) : null);
         _tKd.Set(stats.Count > 0 ? kd.ToString("0.00", Fr) : "–", stats.Count > 0 ? $"{k} kills · {d} morts" : "");
         _tAcs.Set(stats.Count > 0 ? ((double)stats.Sum(g => g.Score) / Math.Max(1, stats.Sum(g => g.Rounds))).ToString("0") : "–", "score / round");
 
         _agents.SetRows(games.GroupBy(g => g.Agent).OrderByDescending(g => g.Count()).Select(g =>
         {
-            var gw = g.Count(x => x.Won); var s = g.Where(x => x.HasStats).ToList();
+            var s = g.Where(x => x.HasStats).ToList();
             return new CardRow(
                 new Cell { Icons = new() { (g.Key, _t.Store.Agent(g.Key), "") }, IconSize = 32 },
                 new Cell { Text = _t.Store.Agent(g.Key), Bold = true },
                 g.Count().ToString(),
-                new Cell { Text = $"{100 * gw / g.Count()} %", Pill = true, Color = WrColor(100.0 * gw / g.Count()) },
+                WrCell(g),
                 s.Count > 0 ? Kd(s.Sum(x => x.K), s.Sum(x => x.D)) : "–");
         }).ToList());
 
         _maps.SetRows(games.Where(g => g.Map != null).GroupBy(g => g.Map).OrderByDescending(g => g.Count()).Select(g =>
         {
-            var gw = g.Count(x => x.Won); var s = g.Where(x => x.HasStats).ToList();
+            var s = g.Where(x => x.HasStats).ToList();
             return new CardRow(
                 new Cell { Text = _t.Store.Map(g.Key), Bold = true },
                 g.Count().ToString(),
-                new Cell { Text = $"{100 * gw / g.Count()} %", Pill = true, Color = WrColor(100.0 * gw / g.Count()) },
+                WrCell(g),
                 s.Count > 0 ? Kd(s.Sum(x => x.K), s.Sum(x => x.D)) : "–");
         }).ToList());
 
         _games.SetRows(games.Select(g =>
         {
-            var res = g.Won ? Theme.Win : Theme.Loss;
+            var res = g.Draw ? Theme.Muted : g.Won ? Theme.Win : Theme.Loss;
             var date = DateTimeOffset.FromUnixTimeMilliseconds(g.StartMs).LocalDateTime.ToString("ddd d MMM, HH:mm", Fr);
             return new CardRow(
                 new Cell { Icons = new() { (g.Agent, _t.Store.Agent(g.Agent), "") }, IconSize = 36 },
                 new Cell { Text = g.Map != null ? _t.Store.Map(g.Map) : "?", Sub = $"{Labels.Queue(g.Queue)}  ·  {date}", Bold = true },
-                new Cell { Text = g.Won ? "VICTOIRE" : "DÉFAITE", Sub = g.HasStats ? $"{g.MyRounds} - {g.TheirRounds}" : null, Pill = true, Color = res },
+                new Cell { Text = g.Draw ? "NUL" : g.Won ? "VICTOIRE" : "DÉFAITE", Sub = g.HasStats ? $"{g.MyRounds} - {g.TheirRounds}" : null, Pill = true, Color = res },
                 g.HasStats ? new Cell { Text = $"{g.K} / {g.D} / {g.A}", Sub = "K/D " + Kd(g.K, g.D) } : "–",
                 g.HasStats ? ((double)g.Score / Math.Max(1, g.Rounds)).ToString("0") : "–")
             { Accent = res };
         }).ToList());
+    }
+
+    static Cell WrCell(IEnumerable<AgentGame> games)
+    {
+        var decided = games.Where(g => !g.Draw).ToList();
+        if (decided.Count == 0) return "–";
+        int w = decided.Count(g => g.Won);
+        return new Cell { Text = $"{100 * w / decided.Count} %", Pill = true, Color = WrColor(100.0 * w / decided.Count) };
     }
 
     static string Kd(int k, int d) => (d > 0 ? (double)k / d : k).ToString("0.00", Fr);

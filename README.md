@@ -1,4 +1,4 @@
-﻿# Looker (v2.2)
+﻿# Looker
 
 Petite appli Windows native qui suit tes stats Valorant et celles des joueurs de tes parties, en consommant presque rien pendant que tu joues.
 
@@ -47,7 +47,7 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
 | API officielle Riot | Non | Réservée aux applis approuvées par Riot. |
 | tracker.gg | Non | Leur API demande une approbation et leurs conditions interdisent l'aspiration du site. Ce n'est de toute façon pas nécessaire : les mêmes données viennent de Riot. |
 | Henrik Dev | Pas encore | Demande une clé, limité en requêtes. |
-| valorant-api.com | Oui | Noms français et icônes des agents/cartes, téléchargés une fois puis gardés en cache. |
+| valorant-api.com | Oui | Noms français et icônes des agents/cartes, gardés en cache et rafraîchis de temps en temps. |
 
 Pas de lecture de la mémoire du jeu, rien n'est envoyé ailleurs : tout est dans `%APPDATA%\Looker`.
 

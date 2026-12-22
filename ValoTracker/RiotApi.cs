@@ -32,7 +32,8 @@ public sealed class RiotApi
         ServerCertificateCustomValidationCallback = (req, _, _, _) => req.RequestUri?.Host == "127.0.0.1"
     }) { Timeout = TimeSpan.FromSeconds(5) };
 
-    readonly HttpClient _remote = new(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All })
+    // Pas de redirection automatique : les jetons Riot ne partent que vers le serveur demandé.
+    readonly HttpClient _remote = new(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All, AllowAutoRedirect = false })
     { Timeout = TimeSpan.FromSeconds(15) };
 
     public int Port { get; private set; }
@@ -43,7 +44,11 @@ public sealed class RiotApi
     public string Region { get; private set; }
     public string Shard { get; private set; }
     public string ClientVersion { get; private set; }
-    bool RegionFromLog;
+    bool _regionFromLog;
+
+    /// <summary>La région sert à construire l'adresse des serveurs qui reçoivent les jetons : lettres uniquement.</summary>
+    static bool ValidRegion(string r) => r != null && Regex.IsMatch(r, @"\A[a-z]{2,8}\z");
+    static string ShardOf(string region) => region is "latam" or "br" ? "na" : region;
 
     /// <summary>Plan B : la région est aussi passée en argument au jeu par le client Riot (-ares-deployment=eu).</summary>
     async Task ReadRegionFromClientAsync()
@@ -57,8 +62,8 @@ public sealed class RiotApi
                     var s = (string)a;
                     if (s != null && s.StartsWith("-ares-deployment="))
                     {
-                        Region = s["-ares-deployment=".Length..].Trim().ToLowerInvariant();
-                        Shard = Region switch { "latam" or "br" => "na", _ => Region };
+                        var r = s["-ares-deployment=".Length..].Trim().ToLowerInvariant();
+                        if (ValidRegion(r)) { Region = r; Shard = ShardOf(r); }
                         return;
                     }
                 }
@@ -70,7 +75,14 @@ public sealed class RiotApi
 
     public string FallbackRegion { get; set; } = "eu";
 
-    public void Reset() { _access = null; Puuid = null; Port = 0; }
+    /// <summary>Oublie tout : au prochain lancement, la version du jeu, la région ou le compte ont pu changer.</summary>
+    public void Reset()
+    {
+        _access = _entitlement = _password = null;
+        Puuid = Region = Shard = ClientVersion = null;
+        _regionFromLog = false;
+        Port = 0;
+    }
 
     // ---------- Connexion ----------
 
@@ -78,10 +90,12 @@ public sealed class RiotApi
     {
         if (!ReadLockfile()) return false;
         if (!await RefreshTokensAsync()) return false;
-        ReadRegionAndVersionFromLog();
-        if (!RegionFromLog) await ReadRegionFromClientAsync();
-        if (ClientVersion == null) ClientVersion = await FetchVersionOnlineAsync();
-        return ClientVersion != null;
+        await ReadRegionAndVersionFromLogAsync();
+        if (!_regionFromLog) await ReadRegionFromClientAsync();
+        ClientVersion ??= await FetchVersionOnlineAsync();
+        if (ClientVersion != null) return true;
+        _access = null;   // connexion incomplète : on recommencera au prochain tour
+        return false;
     }
 
     bool ReadLockfile()
@@ -112,30 +126,43 @@ public sealed class RiotApi
         return _access != null && Puuid != null;
     }
 
-    void ReadRegionAndVersionFromLog()
+    async Task ReadRegionAndVersionFromLogAsync()
     {
-        string text = null;
-        try
-        {
-            using var fs = new FileStream(ShooterLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var sr = new StreamReader(fs);
-            text = sr.ReadToEnd();
-        }
-        catch { /* jeu jamais lancé sur ce PC : on garde les valeurs par défaut */ }
-
-        if (text != null)
-        {
-            var m = Regex.Match(text, @"https://glz-([a-z]+)-1\.([a-z]+)\.a\.pvp\.net");
-            if (m.Success) { Region = m.Groups[1].Value; Shard = m.Groups[2].Value; RegionFromLog = true; }
-            var v = Regex.Match(text, @"CI server version:\s*(\S+)");
-            if (v.Success) ClientVersion = v.Groups[1].Value;
-        }
-
+        // Le journal du jeu peut peser des dizaines de Mo : lecture hors du thread de l'interface.
+        var (region, shard, version) = await Task.Run(() => ReadLog(ShooterLog));
+        if (region != null) { Region = region; Shard = shard; _regionFromLog = true; }
+        if (version != null) ClientVersion = version;
         if (Region == null)
         {
-            Region = FallbackRegion;
-            Shard = FallbackRegion switch { "latam" or "br" => "na", _ => FallbackRegion };
+            Region = ValidRegion(FallbackRegion) ? FallbackRegion : "eu";
+            Shard = ShardOf(Region);
         }
+    }
+
+    /// <summary>Région et version du jeu, lues ligne par ligne ; s'arrête dès que les deux sont trouvées.</summary>
+    internal static (string region, string shard, string version) ReadLog(string path)
+    {
+        string region = null, shard = null, version = null;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs);
+            while ((region == null || version == null) && sr.ReadLine() is { } line)
+            {
+                if (region == null && line.Contains("https://glz-", StringComparison.Ordinal))
+                {
+                    var m = Regex.Match(line, @"https://glz-([a-z]+)-1\.([a-z]+)\.a\.pvp\.net");
+                    if (m.Success) { region = m.Groups[1].Value; shard = m.Groups[2].Value; }
+                }
+                if (version == null && line.Contains("CI server version:", StringComparison.Ordinal))
+                {
+                    var v = Regex.Match(line, @"CI server version:\s*(\S+)");
+                    if (v.Success) version = v.Groups[1].Value;
+                }
+            }
+        }
+        catch { /* jeu jamais lancé sur ce PC : on garde les valeurs par défaut */ }
+        return (region, shard, version);
     }
 
     async Task<string> FetchVersionOnlineAsync()
@@ -163,13 +190,14 @@ public sealed class RiotApi
     public Task<JsonNode> RemoteGetAsync(string url) => RemoteAsync(HttpMethod.Get, url, null);
     public Task<JsonNode> RemotePutAsync(string url, string jsonBody) => RemoteAsync(HttpMethod.Put, url, jsonBody);
 
+    /// <summary>Code HTTP de la dernière réponse Riot (0 = pas de réponse).</summary>
     public int LastStatus { get; private set; }
 
     async Task<JsonNode> RemoteAsync(HttpMethod method, string url, string body, bool retried = false)
     {
         if (_access == null) return null;
         // Les jetons expirent au bout d'environ 1 h : on les renouvelle localement à 45 min.
-        if ((DateTime.UtcNow - _tokenTime).TotalMinutes > 45) await RefreshTokensAsync();
+        if ((DateTime.UtcNow - _tokenTime).TotalMinutes > 45 && !await RefreshTokensAsync()) return null;
         try
         {
             using var req = new HttpRequestMessage(method, url);
@@ -198,7 +226,7 @@ public sealed class RiotApi
 
     public async Task<JsonNode> PublicGetAsync(string url)
     {
-        try { return JsonNode.Parse(await _remote.GetStringAsync(url)); }
+        try { return JsonNode.Parse(await Web.Http.GetStringAsync(url)); }
         catch { return null; }
     }
 
