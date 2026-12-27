@@ -133,6 +133,7 @@ public sealed class MainForm : Form
         AddPage("Historique", HistoryPage());
         AddPage("Joueurs", PeoplePage());
         AddPage("Réglages", SettingsPage());
+        FitNav();
         // Décor de fond : les conteneurs unis deviennent transparents pour le laisser voir
         Backdrop.Host = this;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
@@ -167,7 +168,7 @@ public sealed class MainForm : Form
         if (di != null) int.TryParse(di[13..], out _t.DemoIndex);
         RefreshAll();
 
-        _timer.Interval = 1000; // premier tour rapide, ensuite l'intervalle est fixé par le Tracker
+        _timer.Interval = 300; // premier tour rapide, ensuite l'intervalle est fixé par le Tracker
         _timer.Tick += async (_, _) =>
         {
             _timer.Stop();
@@ -175,10 +176,15 @@ public sealed class MainForm : Form
             _timer.Interval = _t.IntervalMs;
             _timer.Start();
         };
-        _timer.Start();
     }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitleBar(this); }
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.DarkTitleBar(this);
+        // Pas avant : pendant l'animation d'ouverture la fenêtre n'existe pas encore, et Ui() perdrait ce que le Tracker annonce.
+        _timer.Start();
+    }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
@@ -352,10 +358,13 @@ public sealed class MainForm : Form
             TextRenderer.DrawText(e.Graphics, "LOOKER", Theme.Title, new Rectangle(46, 12, 130, 40), Theme.Text, TextFormatFlags.VerticalCenter);
         };
         _nav.Dock = DockStyle.Fill; _nav.BackColor = Theme.Bg; _nav.WrapContents = false; _nav.Padding = new Padding(8, 0, 0, 0);
+        _nav.SizeChanged += (_, _) => FitNav();
         header.Controls.Add(_nav);
         header.Controls.Add(logo);
         return header;
     }
+
+    void FitNav() => NavButton.Fit(_pages.Select(p => p.btn).ToList(), _nav.ClientSize.Width - _nav.Padding.Horizontal);
 
     void AddPage(string title, Control page)
     {
@@ -562,7 +571,7 @@ public sealed class MainForm : Form
                 if (!p.IsMe && !p.Incognito) { var enc = _t.EncounterSummary(p.Puuid); if (enc.Length > 0) subParts.Add("déjà croisé " + enc); }
 
                 Cell wr = hidden ? "–" : p.Games < 0 ? new Cell { Text = "chargement…", Color = Theme.Muted } :
-                    p.Games == 0 ? "–" : new Cell { Text = $"{100 * p.Wins / p.Games} %", Sub = $"{p.Wins} V sur {p.Games}", Pill = true, Color = WrColor(100.0 * p.Wins / p.Games) };
+                    p.Games == 0 ? "–" : new Cell { Text = $"{100.0 * p.Wins / p.Games:0} %", Sub = $"{p.Wins} V sur {p.Games}", Pill = true, Color = WrColor(100.0 * p.Wins / p.Games) };
                 Cell top3 = hidden ? "–" : p.Games < 0 ? new Cell { Text = "…", Color = Theme.Muted } : p.TopAgents.Count == 0 ? "–" :
                     new Cell { Icons = p.TopAgents.Select(a => (a.agent, _t.Store.Agent(a.agent), $"{a.wins}V")).ToList(), IconSize = 30, Color = Theme.Text };
 
@@ -889,7 +898,7 @@ public sealed class MainForm : Form
                     g.Decided > 0 ? new Cell { Text = $"{wr:0} %", Pill = true, Color = WrColor(wr) } : "–",
                     Kd(g.K, g.D),
                     (g.Rounds > 0 ? (double)g.Score / g.Rounds : 0).ToString("0"),
-                    (g.Shots > 0 ? 100.0 * g.Head / g.Shots : 0).ToString("0")) { Tag = SheetTag(g.Puuid, g.Name) };
+                    g.Shots > 0 ? $"{100.0 * g.Head / g.Shots:0} %" : "–") { Tag = SheetTag(g.Puuid, g.Name) };
             }).ToList();
         _people.SetRows(rows);
     }
