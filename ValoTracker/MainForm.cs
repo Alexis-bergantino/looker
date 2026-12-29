@@ -748,12 +748,12 @@ public sealed class MainForm : Form
     static Color PartyColor(int g) => g <= 0 ? Theme.Muted : PartyColors[(g - 1) % PartyColors.Length];
     static string PartyLabel(int size) => size switch { 2 => "DUO", 3 => "TRIO", 4 => "GROUPE DE 4", _ => $"GROUPE DE {size}" };
 
-    /// <summary>Vignettes des skins les plus rares, détail complet au survol.</summary>
+    /// <summary>Vignettes des skins (toutes les armes) ; celles qui ne tiennent pas sont dans la liste au survol.</summary>
     static Cell SkinsCell(LivePlayer p)
     {
         if (p.Skins == null) return new Cell { Text = "–", Color = Theme.Muted };
-        var special = p.Skins.Where(s => !s.IsDefault).OrderByDescending(s => s.TierRank).ToList();
-        var tip = string.Join("\n", p.Skins.Select(s => $"{s.Weapon} : {s.Name}" + (s.IsDefault ? "" : $"  ({s.TierName})")));
+        var special = p.Skins.Where(s => !s.IsDefault).ToList();
+        var tip = string.Join("\n", special.Select(s => $"{s.Weapon} : {s.Name}  ({s.TierName})"));
         return new Cell { Skins = special, Tooltip = tip.Length > 0 ? tip : null };
     }
 

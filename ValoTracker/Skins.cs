@@ -24,12 +24,13 @@ public sealed class SkinCatalog
     public Dictionary<string, SkinEntry> Skins { get; set; } = new();
     public Dictionary<string, string> Chromas { get; set; } = new();   // chroma → image
     public Dictionary<string, TierEntry> Tiers { get; set; } = new();
+    public Dictionary<string, string> Weapons { get; set; } = new();   // toutes les armes : uuid → nom
 
     public sealed class SkinEntry { public string Weapon { get; set; } public string Name { get; set; } public string Icon { get; set; } public string Tier { get; set; } }
     public sealed class TierEntry { public string Name { get; set; } public string Color { get; set; } public int Rank { get; set; } }
 
-    // Armes montrées, dans cet ordre
-    public static readonly (string id, string label)[] Shown =
+    // Armes montrées en premier ; les autres suivent, des skins les plus rares aux plus courants
+    static readonly (string id, string label)[] Main =
     {
         ("9c82e19d-4575-0200-1a81-3eacf00cf872", "Vandal"),
         ("ee8e8d15-496b-07ac-e5f6-8fae5d4c7b1a", "Phantom"),
@@ -58,6 +59,7 @@ public sealed class SkinCatalog
             foreach (var w in weapons.RootElement.GetProperty("data").EnumerateArray())
             {
                 var wid = Get(w, "uuid");
+                cat.Weapons[wid] = Get(w, "displayName");
                 if (!w.TryGetProperty("skins", out var skins)) continue;
                 foreach (var s in skins.EnumerateArray())
                 {
@@ -80,11 +82,11 @@ public sealed class SkinCatalog
     /// <summary>Passe à true si un skin absent du catalogue a été rencontré (nouveau bundle).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool UnknownSeen;
 
-    /// <summary>Lit le loadout d'un joueur (core-game/…/loadouts) et renvoie ses skins sur les armes montrées.</summary>
+    /// <summary>Lit le loadout d'un joueur (core-game/…/loadouts) et renvoie ses skins sur toutes les armes, dans l'ordre d'affichage.</summary>
     public List<SkinInfo> Read(JsonElement items)
     {
         var list = new List<SkinInfo>();
-        foreach (var (wid, label) in Shown)
+        foreach (var (wid, label) in Main.Concat(Weapons.Where(w => Main.All(m => m.id != w.Key)).Select(w => (w.Key, w.Value))))
         {
             if (!items.TryGetProperty(wid, out var item) || !item.TryGetProperty("Sockets", out var sockets)) continue;
             string skinId = null, chromaId = null;
@@ -100,7 +102,8 @@ public sealed class SkinCatalog
             }
             list.Add(info);
         }
-        return list;
+        // tri stable : les armes principales gardent leur ordre
+        return list.OrderBy(s => Main.All(m => m.label != s.Weapon)).ThenByDescending(s => Main.Any(m => m.label == s.Weapon) ? 0 : s.TierRank).ToList();
     }
 
     static Color ParseColor(string rrggbbaa)

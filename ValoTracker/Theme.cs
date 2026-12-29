@@ -410,18 +410,21 @@ public sealed class CardList : Panel
 
         if (cell.Skins != null)
         {
-            int x = r.X;
-            foreach (var s in cell.Skins)
+            const int skinW = 54, step = skinW + 5, moreW = 30;
+            int x = r.X, n = cell.Skins.Count;
+            int fit = (r.Width + 5) / step;
+            if (n > fit) fit = Math.Max(1, (r.Width - moreW) / step);      // place pour « +N »
+            foreach (var s in cell.Skins.Take(fit))
             {
-                if (x + 64 > r.Right) break;
-                var box = new RectangleF(x, cy - 16, 64, 32);
+                var box = new RectangleF(x, cy - 16, skinW, 32);
                 Theme.FillRound(g, Theme.SurfaceHi, box, 8);
-                var img = WebImages.Get(s.Icon, 58, 24);
+                var img = WebImages.Get(s.Icon, 48, 24);
                 if (img != null) g.DrawImage(img, x + 3, cy - 14);
                 else TextRenderer.DrawText(g, s.Weapon, Theme.Small, Rectangle.Round(box), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                Theme.FillRound(g, s.TierColor.IsEmpty ? Theme.Border : s.TierColor, new RectangleF(x + 10, cy + 13, 44, 3), 1.5f);
-                x += 70;
+                Theme.FillRound(g, s.TierColor.IsEmpty ? Theme.Border : s.TierColor, new RectangleF(x + 8, cy + 13, skinW - 16, 3), 1.5f);
+                x += step;
             }
+            if (n > fit) TextRenderer.DrawText(g, $"+{n - fit}", Theme.SmallBold, new Rectangle(x + 2, r.Top, moreW, r.Height), sub, L);
             if (cell.Skins.Count == 0)
                 TextRenderer.DrawText(g, "skins de base", Theme.Small, r, Theme.Muted, L);
             return;
