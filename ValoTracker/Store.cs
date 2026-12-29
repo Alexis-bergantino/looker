@@ -7,7 +7,7 @@ namespace ValoTracker;
 public sealed class Store
 {
     static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-    public static readonly string Dir = Path.Combine(AppData, "Looker");
+    public static readonly string Dir = Path.Combine(AppData, Program.AppName);
     static readonly string GamesFile = Path.Combine(Dir, "games.json");
 
     /// <summary>Parties récentes des joueurs croisés en live (pour leur win rate et leurs meilleurs agents).</summary>
@@ -35,8 +35,9 @@ public sealed class Store
     {
         // Ancien nom de l'appli : on récupère les données déjà enregistrées.
         var old = Path.Combine(AppData, "ValoTracker");
-        if (Directory.Exists(old) && !Directory.Exists(Dir))
+        if (!Program.Essai && Directory.Exists(old) && !Directory.Exists(Dir))
             try { Directory.Move(old, Dir); } catch { }
+        if (Program.Essai && !Directory.Exists(Dir)) CopyInstalledData();
         Directory.CreateDirectory(MatchDir);
         foreach (var f in Directory.EnumerateFiles(MatchDir, "*.json"))
         {
@@ -58,6 +59,22 @@ public sealed class Store
             Games.Remove(k);
         foreach (var m in Matches.Values) AddGamesFrom(m);
         Rr = Read<List<RrPoint>>(RrFile) ?? new();
+    }
+
+    /// <summary>Premier lancement de l'essai : copie les données du Looker installé, sans y toucher.</summary>
+    static void CopyInstalledData()
+    {
+        var from = Path.Combine(AppData, "Looker");
+        if (!Directory.Exists(from)) return;
+        foreach (var f in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+            try
+            {
+                if (Path.GetExtension(f) is ".tmp" or ".txt") continue;
+                var to = Path.Combine(Dir, Path.GetRelativePath(from, f));
+                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                File.Copy(f, to);
+            }
+            catch { /* fichier en cours d'écriture : l'essai fera sans */ }
     }
 
     // ---------- Catalogue des skins ----------

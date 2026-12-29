@@ -2,13 +2,22 @@
 
 static class Program
 {
+    /// <summary>Version d'essai : nom, données et instance séparés, pas de mise à jour ni de démarrage avec Windows.</summary>
+#if ESSAI
+    public static readonly bool Essai = true;
+    public const string AppName = "Looker essai";
+#else
+    public static readonly bool Essai = false;
+    public const string AppName = "Looker";
+#endif
+
     [STAThread]
     static void Main()
     {
         // Une seule instance à la fois.
-        using var mutex = new Mutex(true, "Looker.SingleInstance", out bool first);
+        using var mutex = new Mutex(true, AppName + ".SingleInstance", out bool first);
         // Si Looker tourne déjà (par exemple caché au démarrage), on lui demande simplement de s'afficher.
-        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Looker.Show");
+        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, AppName + ".Show");
         if (!first && !Environment.GetCommandLineArgs().Contains("--test")) { showSignal.Set(); return; }
 
         ApplicationConfiguration.Initialize();

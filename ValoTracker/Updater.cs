@@ -33,6 +33,7 @@ public static class Updater
 
     public static async Task<Result> CheckAsync()
     {
+        if (Program.Essai) return new Result(State.UpToDate, Current, null, $"Version d'essai {Current} : pas de mise à jour automatique.");
         try
         {
             using var res = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=15");
