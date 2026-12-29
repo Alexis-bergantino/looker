@@ -143,7 +143,7 @@ public sealed class PlayerSheet : Form
         var decided = games.Where(g => !g.Draw).ToList();
         if (decided.Count == 0) return "–";
         int w = decided.Count(g => g.Won);
-        return new Cell { Text = $"{100 * w / decided.Count} %", Pill = true, Color = WrColor(100.0 * w / decided.Count) };
+        return new Cell { Text = $"{100.0 * w / decided.Count:0} %", Pill = true, Color = WrColor(100.0 * w / decided.Count) };
     }
 
     static string Kd(int k, int d) => (d > 0 ? (double)k / d : k).ToString("0.00", Fr);

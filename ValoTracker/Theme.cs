@@ -450,7 +450,7 @@ public sealed class CardList : Panel
             int x = r.X, size = Math.Min(cell.IconSize, r.Height - 6);
             foreach (var (agent, name, suffix) in cell.Icons)
             {
-                if (x > r.Right - 10) break;
+                if (x > r.X && x + size > r.Right) break;      // plus de place : jamais par-dessus la colonne suivante
                 var img = AgentIcons.Get(agent);
                 if (img != null)
                 {
