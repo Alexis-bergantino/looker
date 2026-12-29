@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 
 namespace ValoTracker;
 
@@ -14,14 +14,12 @@ public static class AutoStart
     /// <summary>État réel dans Windows, ou null s'il est illisible.</summary>
     public static bool? IsEnabled()
     {
-        if (Program.Essai) return false;   // la clé appartient au Looker installé
         try { using var k = Registry.CurrentUser.OpenSubKey(Key); return k?.GetValue(Name) != null; }
         catch { return null; }
     }
 
     public static void Set(bool enabled)
     {
-        if (Program.Essai) return;
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(Key, writable: true) ?? Registry.CurrentUser.CreateSubKey(Key);

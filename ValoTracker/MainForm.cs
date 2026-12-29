@@ -143,7 +143,7 @@ public sealed class MainForm : Form
         Theme.SetAccent(_t.Store.Config.Accent);
         _t.Store.Config.OpenWithValorant = AutoStart.IsEnabled() ?? _t.Store.Config.OpenWithValorant;
 
-        Text = Program.AppName;
+        Text = "Looker";
         Width = 1240; Height = 760;
         MinimumSize = new Size(980, 560);
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
@@ -175,7 +175,7 @@ public sealed class MainForm : Form
         ShowPage(pageArg != null && int.TryParse(pageArg[7..], out var pi) && pi >= 0 && pi < _pages.Count ? pi : StartPages[Math.Clamp(_t.Store.Config.StartPage, 0, StartPages.Length - 1)]);
 
         _tray.Icon = Brand.AppIcon;
-        _tray.Text = Program.AppName;
+        _tray.Text = "Looker";
         _tray.Visible = !TestMode;
         // Clic gauche = ouvrir Looker ; clic droit = petit menu (Ouvrir / Quitter) aux couleurs de l'appli.
         _tray.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) RestoreFromTray(); };

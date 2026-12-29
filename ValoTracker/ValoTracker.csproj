@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -24,12 +24,6 @@
     <SatelliteResourceLanguages>fr</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\looker.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-  </PropertyGroup>
-
-  <!-- Version d'essai (-p:Essai=true) : tourne à côté du Looker installé, avec une copie de ses données -->
-  <PropertyGroup Condition="'$(Essai)' == 'true'">
-    <AssemblyName>LookerEssai</AssemblyName>
-    <DefineConstants>$(DefineConstants);ESSAI</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
