@@ -610,7 +610,7 @@ public sealed class MainForm : Form
         var rows = new Control[]
         {
             Group("EN PARTIE"),
-            Switch("Stats des autres joueurs", "Rang, win rate et agents. Jamais pour les joueurs masqués.", cfg.ShowLiveRanks, v => cfg.ShowLiveRanks = v),
+            Switch("Stats des autres joueurs", "Rang, win rate et agents. Pour un joueur masqué, seulement son rang.", cfg.ShowLiveRanks, v => cfg.ShowLiveRanks = v),
             new SettingRow("Colonnes affichées", "Dans l'onglet Partie en cours.", columns),
             Group("DÉMARRAGE"),
             Switch("Ouvrir avec Valorant", "Looker démarre caché avec Windows et s'affiche quand Valorant se lance.", cfg.OpenWithValorant, v => { cfg.OpenWithValorant = v; AutoStart.Set(v); }),
@@ -673,8 +673,9 @@ public sealed class MainForm : Form
                 rows.Add(new CardRow(
                     new Cell { Icons = new() { (p.AgentId, _t.Store.Agent(p.AgentId), "") }, IconSize = 40 },
                     new Cell { Text = (p.Name ?? "?") + (p.IsMe ? "  (toi)" : ""), Sub = subParts.Count > 0 ? string.Join("  ·  ", subParts) : null, Bold = true, Badge = p.PartyGroup > 0 ? PartyLabel(p.PartySize) : null, BadgeColor = PartyColor(p.PartyGroup) },
-                    RankCell(p.RankNow, p.Rr),
-                    RankCell(p.RankPeak, -1),
+                    // joueur masqué : son rang actuel, rien de plus
+                    RankCell(p.RankNow, hidden ? -1 : p.Rr),
+                    RankCell(hidden ? -1 : p.RankPeak, -1),
                     wr,
                     top3,
                     SkinsCell(p))

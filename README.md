@@ -54,7 +54,7 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
 
 Pas de lecture de la mémoire du jeu, rien n'est envoyé ailleurs : tout est dans `%APPDATA%\Looker`.
 
-**Joueurs masqués** : un joueur en mode incognito reste « Joueur masqué » et on ne demande jamais ses stats. L'historique Riot ne donne plus les pseudos des inconnus : seuls ceux de ton groupe (et ceux vus en partie avec leur pseudo visible) sont nommés.
+**Joueurs masqués** : un joueur en mode incognito reste « Joueur masqué » : Looker montre seulement son rang actuel dans Partie en cours, jamais ses stats, son pic ni sa fiche. Couper « Stats des autres joueurs » dans Réglages retire aussi ce rang. L'historique Riot ne donne plus les pseudos des inconnus : seuls ceux de ton groupe (et ceux vus en partie avec leur pseudo visible) sont nommés.
 
 ## Légèreté
 

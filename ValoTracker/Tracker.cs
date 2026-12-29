@@ -229,7 +229,8 @@ public sealed class Tracker
         if (last == null) return;
         var players = last.Players.Select(p => new LivePlayer
         {
-            Puuid = p.Puuid, TeamId = p.TeamId, AgentId = p.Agent, IsMe = p.Puuid == Me, Level = 0
+            Puuid = p.Puuid, TeamId = p.TeamId, AgentId = p.Agent, IsMe = p.Puuid == Me, Level = 0,
+            RankNow = last.IsRanked ? p.Tier : -1, Incognito = p.Puuid != Me && Store.Players.TryGetValue(p.Puuid, out var k) && k.Incognito
         }).ToList();
         LiveMap = last.MapId;
         await FillLiveAsync(players);
@@ -342,7 +343,6 @@ public sealed class Tracker
         if (!Store.Config.ShowLiveRanks) return;
         foreach (var p in players)
         {
-            if (!p.IsMe && p.Incognito) continue; // on ne dévoile rien sur un joueur qui se cache
             if (_mmrCache.TryGetValue(p.Puuid, out var c) && (DateTime.UtcNow - c.at).TotalMinutes < 15)
             { p.RankNow = c.now; p.RankPeak = c.peak; p.Rr = c.rr; continue; }
             var mmr = await Api.GetMmrAsync(p.Puuid);
