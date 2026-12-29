@@ -211,6 +211,7 @@ public sealed class CardList : Panel
         return tip;
     }
     string _tipText;
+    SkinPopup _skinPopup;
     public string Empty { get; set; } = "";
 
     public CardList(params (string label, int width)[] cols)
@@ -282,17 +283,29 @@ public sealed class CardList : Panel
         base.OnMouseMove(e);
         var h = HitTest(e.Y);
         string tip = null;
+        List<SkinInfo> skins = null;
         if (h >= 0)
         {
             var xs = ColumnX(ClientSize.Width);
             for (int c = 0; c < _cols.Length && c < _rows[h].Cells.Length; c++)
-                if (e.X >= xs[c] && e.X < xs[c + 1]) { tip = _rows[h].Cells[c]?.Tooltip; break; }
+                if (e.X >= xs[c] && e.X < xs[c + 1]) { tip = _rows[h].Cells[c]?.Tooltip; skins = _rows[h].Cells[c]?.Skins; break; }
         }
+        ShowSkins(skins, e.Location);
         if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip ?? ""); }
         if (h != _hover) { _hover = h; Invalidate(); Cursor = h >= 0 && Clickable(_rows[h]) ? Cursors.Hand : Cursors.Default; }
     }
 
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (_hover != -1) { _hover = -1; Invalidate(); } }
+    /// <summary>Tous les skins du joueur survolé, en images.</summary>
+    void ShowSkins(List<SkinInfo> skins, Point at)
+    {
+        if (skins == null || skins.Count == 0) { _skinPopup?.Hide(); return; }
+        _skinPopup ??= new SkinPopup();
+        _skinPopup.ShowFor(FindForm(), skins, PointToScreen(at));
+    }
+
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (!Visible) _skinPopup?.Hide(); }
+
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _skinPopup?.Hide(); if (_hover != -1) { _hover = -1; Invalidate(); } }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
@@ -410,16 +423,16 @@ public sealed class CardList : Panel
 
         if (cell.Skins != null)
         {
-            const int skinW = 54, step = skinW + 5, moreW = 30;
+            const int skinW = 43, step = skinW + 4, moreW = 30;
             int x = r.X, n = cell.Skins.Count;
-            int fit = (r.Width + 5) / step;
+            int fit = (r.Width + 4) / step;
             if (n > fit) fit = Math.Max(1, (r.Width - moreW) / step);      // place pour « +N »
             foreach (var s in cell.Skins.Take(fit))
             {
                 var box = new RectangleF(x, cy - 16, skinW, 32);
                 Theme.FillRound(g, Theme.SurfaceHi, box, 8);
-                var img = WebImages.Get(s.Icon, 48, 24);
-                if (img != null) g.DrawImage(img, x + 3, cy - 14);
+                var img = WebImages.Get(s.Icon, 37, 22);
+                if (img != null) g.DrawImage(img, x + 3, cy - 13);
                 else TextRenderer.DrawText(g, s.Weapon, Theme.Small, Rectangle.Round(box), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 Theme.FillRound(g, s.TierColor.IsEmpty ? Theme.Border : s.TierColor, new RectangleF(x + 8, cy + 13, skinW - 16, 3), 1.5f);
                 x += step;
@@ -529,7 +542,7 @@ public sealed class CardList : Panel
         }
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) _tip.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { _tip.Dispose(); _skinPopup?.Dispose(); } base.Dispose(disposing); }
 }
 
 // ================== Navigation, tuiles, boutons ==================
