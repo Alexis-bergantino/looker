@@ -211,7 +211,7 @@ public sealed class CardList : Panel
         return tip;
     }
     string _tipText;
-    SkinPopup _skinPopup;
+    SkinPopup _skinPopup, _skinPanel;      // aperçu au survol, panneau épinglé
     public string Empty { get; set; } = "";
 
     public CardList(params (string label, int width)[] cols)
@@ -282,28 +282,42 @@ public sealed class CardList : Panel
     {
         base.OnMouseMove(e);
         var h = HitTest(e.Y);
-        string tip = null;
-        List<SkinInfo> skins = null;
-        if (h >= 0)
-        {
-            var xs = ColumnX(ClientSize.Width);
-            for (int c = 0; c < _cols.Length && c < _rows[h].Cells.Length; c++)
-                if (e.X >= xs[c] && e.X < xs[c + 1]) { tip = _rows[h].Cells[c]?.Tooltip; skins = _rows[h].Cells[c]?.Skins; break; }
-        }
-        ShowSkins(skins, e.Location);
+        var cell = CellAt(h, e.X);
+        var tip = cell?.Tooltip;
+        bool skins = cell?.Skins is { Count: > 0 };
+        ShowSkins(cell, e.Location);
         if (tip != _tipText) { _tipText = tip; _tip.SetToolTip(this, tip ?? ""); }
-        if (h != _hover) { _hover = h; Invalidate(); Cursor = h >= 0 && Clickable(_rows[h]) ? Cursors.Hand : Cursors.Default; }
+        if (h != _hover) { _hover = h; Invalidate(); }
+        Cursor = skins || h >= 0 && Clickable(_rows[h]) ? Cursors.Hand : Cursors.Default;
     }
 
-    /// <summary>Tous les skins du joueur survolé, en images.</summary>
-    void ShowSkins(List<SkinInfo> skins, Point at)
+    Cell CellAt(int row, int mouseX)
     {
-        if (skins == null || skins.Count == 0) { _skinPopup?.Hide(); return; }
-        _skinPopup ??= new SkinPopup();
-        _skinPopup.ShowFor(FindForm(), skins, PointToScreen(at));
+        if (row < 0) return null;
+        var xs = ColumnX(ClientSize.Width);
+        for (int c = 0; c < _cols.Length && c < _rows[row].Cells.Length; c++)
+            if (mouseX >= xs[c] && mouseX < xs[c + 1]) return _rows[row].Cells[c];
+        return null;
     }
 
-    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (!Visible) _skinPopup?.Hide(); }
+    /// <summary>Aperçu des skins du joueur survolé, sauf si un panneau est déjà épinglé.</summary>
+    void ShowSkins(Cell cell, Point at)
+    {
+        if (cell?.Skins is not { Count: > 0 } || _skinPanel is { Visible: true }) { _skinPopup?.Hide(); return; }
+        _skinPopup ??= new SkinPopup(false);
+        _skinPopup.ShowFor(FindForm(), cell.Text, cell.Skins, PointToScreen(at));
+    }
+
+    /// <summary>Clic sur des skins : épingle leur panneau ; un second clic sur les mêmes le ferme.</summary>
+    void PinSkins(Cell cell, Point at)
+    {
+        _skinPopup?.Hide();
+        _skinPanel ??= new SkinPopup(true);
+        if (_skinPanel.Visible && _skinPanel.Shows(cell.Text, cell.Skins)) { _skinPanel.Hide(); return; }
+        _skinPanel.ShowFor(FindForm(), cell.Text, cell.Skins, PointToScreen(at));
+    }
+
+    protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (!Visible) _skinPopup?.Hide(); if (FindForm() is { Visible: false }) _skinPanel?.Hide(); }
 
     protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _skinPopup?.Hide(); if (_hover != -1) { _hover = -1; Invalidate(); } }
 
@@ -311,6 +325,7 @@ public sealed class CardList : Panel
     {
         base.OnMouseClick(e);
         var h = HitTest(e.Y);
+        if (CellAt(h, e.X) is { Skins.Count: > 0 } cell) { PinSkins(cell, e.Location); return; }
         if (h >= 0 && Clickable(_rows[h])) RowActivated(_rows[h]);
     }
 
@@ -542,7 +557,7 @@ public sealed class CardList : Panel
         }
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) { _tip.Dispose(); _skinPopup?.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { _tip.Dispose(); _skinPopup?.Dispose(); _skinPanel?.Dispose(); } base.Dispose(disposing); }
 }
 
 // ================== Navigation, tuiles, boutons ==================

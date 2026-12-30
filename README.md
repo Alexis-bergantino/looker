@@ -28,7 +28,7 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
 
 ## Onglets
 
-- **Partie en cours** : dès la sélection d'agent, chaque joueur avec son agent, son rang de l'acte en cours, son pic, son win rate et ses 3 agents qui gagnent le plus (sur ses 10 dernières parties classiques), plus ton bilan passé avec ou contre lui, et ses skins : survole la colonne Skins pour voir ceux de toutes ses armes.
+- **Partie en cours** : dès la sélection d'agent, chaque joueur avec son agent, son rang de l'acte en cours, son pic, son win rate et ses 3 agents qui gagnent le plus (sur ses 10 dernières parties classiques), plus ton bilan passé avec ou contre lui, et ses skins : survole la colonne Skins pour voir ceux de toutes ses armes, clique pour garder le panneau ouvert (il se déplace, et se ferme avec ✕, Échap ou un second clic).
   Badges : **DUO / TRIO / GROUPE** (joueurs qui jouent ensemble) et **SMURF ?** (compte de niveau 50 ou moins avec un K/D ≥ 1,5 ou un ACS ≥ 280 sur ses dernières parties).
 - **10 dernières** : tuiles (rang, victoires, K/D, K/D/A, ACS, ADR, headshots, agent favori) + la liste des parties. Clic sur une partie = tableau des scores.
 - **Progression** : courbe du RR sur tes dernières parties classées (survol = détail de chaque partie), RR gagné ou perdu, bilan, meilleur rang atteint. **Objectif de rang** : choisis un rang, Looker estime les victoires qu'il te manque d'après ton RR moyen par victoire et ton rythme récent.
