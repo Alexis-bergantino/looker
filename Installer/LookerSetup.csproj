@@ -37,4 +37,10 @@
     <EmbeddedResource Include="..\ValoTracker\Assets\looker.png" LogicalName="logo.png" />
   </ItemGroup>
 
+  <!-- Looker utilise le .NET 10 du PC : une appli compilée en autonome (« includedFrameworks ») ne démarrerait pas une fois installée -->
+  <Target Name="VerifierApp" BeforeTargets="BeforeBuild">
+    <PropertyGroup><LookerRuntimeConfig>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/$(AppBin.Replace('\','/'))Looker.runtimeconfig.json'))</LookerRuntimeConfig></PropertyGroup>
+    <Error Condition="$(LookerRuntimeConfig.Contains('includedFrameworks'))" Text="Looker a été compilé en autonome : supprime ValoTracker/bin et obj, puis refais dotnet build ValoTracker -c Release." />
+  </Target>
+
 </Project>
