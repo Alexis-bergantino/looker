@@ -196,7 +196,8 @@ public sealed partial class MainForm : Form
         _t.GameStarting += () => Ui(CornerCard.CloseCurrent);
         _t.MatchRecapReady += m => Ui(() => MatchCard.TryShow(_t.Store, _t.Me, m));
         _t.ExtrasChanged += () => Ui(() => { RefreshPass(); RefreshShop(); });
-        _t.WishedOnSale += found => Ui(() => ShopCard.Show(found));
+        _t.WishedOnSale += found => Ui(() => NotifyShop(found));
+        _tray.BalloonTipClicked += (_, _) => { RestoreFromTray(); if (_shopTip) ShowPage(ShopPageIndex); };
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
 
@@ -332,7 +333,7 @@ public sealed partial class MainForm : Form
             _status.Text = $"Nouvelle version {r.Latest} disponible : Réglages > Installer la version {r.Latest}.";
             // Pas de fenêtre par-dessus le jeu : en partie ou caché, juste une notification
             if (Visible && !Tracker.ValorantRunning()) await OfferUpdateAsync();
-            else _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible : ouvre Looker > Réglages > Installer.", ToolTipIcon.None);
+            else { _shopTip = false; _tray.ShowBalloonTip(4000, "Looker", $"La version {r.Latest} est disponible : ouvre Looker > Réglages > Installer.", ToolTipIcon.None); }
         }
         catch (Exception ex)
         {
@@ -637,7 +638,7 @@ public sealed partial class MainForm : Form
             Group("NOTIFICATIONS"),
             Switch("Bilan de partie", "RR, K/D et ACS comparés à ta moyenne, au retour dans les menus.", cfg.MatchRecap, v => cfg.MatchRecap = v),
             Switch("Alerte pause", "Après deux défaites d'affilée, avec ton win rate habituel dans ce cas.", cfg.PauseAlert, v => cfg.PauseAlert = v),
-            Switch("Alerte boutique", "Quand un skin de ta liste est en vente.", cfg.ShopAlert, v => cfg.ShopAlert = v),
+            Switch("Alerte boutique", "Une notification Windows quand un skin de ta liste est en vente.", cfg.ShopAlert, v => cfg.ShopAlert = v),
             Switch("Récap de session", "Victoires, RR et meilleure partie quand Valorant se ferme.", cfg.SessionRecap, v => cfg.SessionRecap = v),
             Group("MISES À JOUR"),
             Switch("Vérifier chaque jour", "Looker te propose les nouvelles versions.", cfg.DailyUpdateCheck, v => cfg.DailyUpdateCheck = v),

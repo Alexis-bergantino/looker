@@ -232,11 +232,29 @@ public sealed partial class MainForm
 
     bool Wished(string skin) => _t.Store.Config.Wishlist.Any(w => w.Id == skin);
 
+    const int ShopPageIndex = 8;
+    bool _shopTip;   // la dernière notification parlait de la boutique
+
+    /// <summary>Notification Windows, même quand Looker est réduit. En jeu, Windows les cache : la carte de Looker la double.</summary>
+    void NotifyShop(List<ShopOffer> found)
+    {
+        _shopTip = true;
+        var title = found.Count == 1 ? "Un skin que tu veux est en vente" : $"{found.Count} skins que tu veux sont en vente";
+        var text = string.Join("\n", found.Take(4).Select(o => $"{o.Name} : {ShopGrid.Vp(o.Price)}"));
+        _tray.ShowBalloonTip(10000, title, text.Length > 250 ? text[..250] : text, ToolTipIcon.None);
+        if (Tracker.ValorantRunning()) ShopCard.Show(found);
+    }
+
     void ToggleWish(ShopOffer o)
     {
         var list = _t.Store.Config.Wishlist;
-        if (list.RemoveAll(w => w.Id == o.Skin) == 0) list.Add(new WishedSkin { Id = o.Skin, Name = o.Name, Icon = o.Icon });
+        bool added = list.RemoveAll(w => w.Id == o.Skin) == 0;
+        if (added) list.Add(new WishedSkin { Id = o.Skin, Name = o.Name, Icon = o.Icon });
         _t.Store.SaveConfig();
+        // déjà en vente au moment de l'ajout : la notification de ce jour est passée, on la donne tout de suite
+        var (open, night) = ShopState();
+        var shop = _t.Store.Extras.Shop;
+        if (added && _t.Store.Config.ShopAlert && (open ? shop.Offers : new()).Concat(night ? shop.Night : new()).FirstOrDefault(x => x.Skin == o.Skin) is { } sale) NotifyShop(new() { sale });
         RefreshShop();
     }
 
@@ -372,6 +390,7 @@ public sealed partial class MainForm
     void RunExtraTests()
     {
         var args = Environment.GetCommandLineArgs();
+        if (args.Contains("--test-toast") && _t.Store.Extras.Shop is { } s) { _tray.Visible = true; NotifyShop(s.Offers.Take(2).ToList()); }
         var last = StandardGames().FirstOrDefault();
         if (last == null) return;
         if (args.Contains("--test-scores")) BeginInvoke(() => ShowScoreboard(last));

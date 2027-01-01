@@ -38,7 +38,7 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
   **Meilleurs moments** : win rate selon l'heure, le jour et après deux défaites d'affilée.
 - **Cartes** : win rate, rounds gagnés en attaque et en défense, bilan, K/D, ACS et HS% sur chaque carte, filtrable par mode. Un clic sur une carte ouvre son plan avec les endroits où tu meurs et où tu fais tes kills, en attaque et en défense.
 - **Stats** : premiers kills et premières morts, clutchs, multikills, records, comparaison avec l'acte précédent, kills et tirs à la tête par arme, meilleurs duos, win rate selon l'achat (pistol, éco, achat partiel, full buy), bilan de la semaine.
-- **Boutique** : tes skins du jour et le marché nocturne, lus avec Valorant ou le Riot Client seul, puis gardés jusqu'au renouvellement. Looker prévient quand un skin de ta liste est en vente. Il lit la boutique, il n'achète rien.
+- **Boutique** : tes skins du jour et le marché nocturne, lus avec Valorant ou le Riot Client seul, puis gardés jusqu'au renouvellement. Une notification Windows prévient quand un skin de ta liste est en vente (Looker ouvert ou réduit près de l'horloge). Il lit la boutique, il n'achète rien.
 - **Détail d'une partie** (clic dans 10 dernières ou Historique) : scores, round par round, tes duels, et une image à coller sur Discord avec tes stats seulement.
 - **Agents** : parties, win rate, bilan, K/D, ACS, ADR et HS% avec chaque agent (sans le combat à mort), filtrable par mode.
 - **Historique** : toutes les parties enregistrées, filtre par mode.
