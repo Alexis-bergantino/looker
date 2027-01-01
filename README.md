@@ -39,8 +39,10 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
 - **Historique** : toutes les parties enregistrées, filtre par mode.
 - **Joueurs** : les joueurs croisés au moins 2 fois, ton bilan avec et contre eux, leur win rate.
 - **Fiche joueur** : clic sur un joueur (en partie, dans un tableau des scores ou dans Joueurs) pour voir ses 20 dernières parties, ses agents et ses cartes. Jamais pour un joueur masqué.
+- **Bilan de partie** : de retour dans les menus, une carte en bas à droite montre ton RR, ton K/D et ton ACS comparés à tes 20 parties précédentes dans le même mode. Elle ne prend pas la souris ni le clavier, se ferme seule après 20 s, et disparaît dès qu'une sélection d'agent commence. Invisible si Valorant est en plein écran exclusif (préférer « plein écran fenêtré »).
+- **Alerte pause** : après deux défaites d'affilée (moins de 3 h entre les parties), la même carte rappelle ton win rate habituel dans ce cas.
 - **Récap de session** : quand Valorant se ferme, une carte en bas à droite résume la session (victoires/défaites, RR, meilleure partie).
-- **Réglages**, rangés par groupes : stats des autres joueurs, colonnes affichées dans Partie en cours, ouverture automatique avec Valorant, animation et onglet d'ouverture, taille et position de la fenêtre gardées, récap de session, mises à jour. Le serveur est détecté automatiquement.
+- **Réglages**, rangés par groupes : stats des autres joueurs, colonnes affichées dans Partie en cours, ouverture automatique avec Valorant, animation et onglet d'ouverture, taille et position de la fenêtre gardées, bilan de partie, alerte pause, récap de session, mises à jour. Le serveur est détecté automatiquement.
 
 ## Sources de données
 

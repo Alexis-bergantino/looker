@@ -192,6 +192,8 @@ public sealed class MainForm : Form
         AgentIcons.Updated += () => Ui(RepaintIcons);
         WebImages.Updated += () => Ui(RepaintImages);
         AgentBanners.Updated += () => Ui(() => { _live.Repaint(); _finished.Repaint(); });
+        _t.GameStarting += () => Ui(CornerCard.CloseCurrent);
+        _t.MatchRecapReady += m => Ui(() => MatchCard.TryShow(_t.Store, _t.Me, m));
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
 
@@ -279,6 +281,8 @@ public sealed class MainForm : Form
                 using var dlg = new UpdateDialog(_update, Icon) { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000) };
                 dlg.ShowDialog(this);
             }));
+        if (TestMode && Environment.GetCommandLineArgs().Contains("--test-match") && MyMatches().FirstOrDefault(m => Store.StandardQueue(m.Queue)) is { } justPlayed)
+            MatchCard.TryShow(_t.Store, _t.Me, justPlayed);
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-recap") && _t.Me != null)
         {
             var last = MyMatches().FirstOrDefault();
@@ -622,6 +626,8 @@ public sealed class MainForm : Form
             Switch("Garder la taille et la position", "Looker se rouvre là où tu l'as laissé.", cfg.KeepWindow, v => cfg.KeepWindow = v),
             Switch("La croix réduit Looker", "Il reste près de l'horloge au lieu de se fermer.", cfg.MinimizeToTray, v => cfg.MinimizeToTray = v),
             Group("NOTIFICATIONS"),
+            Switch("Bilan de partie", "RR, K/D et ACS comparés à ta moyenne, au retour dans les menus.", cfg.MatchRecap, v => cfg.MatchRecap = v),
+            Switch("Alerte pause", "Après deux défaites d'affilée, avec ton win rate habituel dans ce cas.", cfg.PauseAlert, v => cfg.PauseAlert = v),
             Switch("Récap de session", "Victoires, RR et meilleure partie quand Valorant se ferme.", cfg.SessionRecap, v => cfg.SessionRecap = v),
             Group("MISES À JOUR"),
             Switch("Vérifier chaque jour", "Looker te propose les nouvelles versions.", cfg.DailyUpdateCheck, v => cfg.DailyUpdateCheck = v),

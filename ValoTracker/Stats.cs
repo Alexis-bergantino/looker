@@ -270,20 +270,48 @@ public static class Moments
     public static List<(string name, string sub, Totals stats)> ByDay(List<MatchRecord> games, string me) =>
         Days.Select(d => (d.name, (string)null, new Totals(games.Where(m => m.Start.DayOfWeek == d.day), me))).ToList();
 
-    /// <summary>Parties lancées juste après deux défaites de suite (tous modes suivis confondus).</summary>
-    public static HashSet<string> AfterTwoLosses(IEnumerable<MatchRecord> games, string me)
+    /// <summary>Parties dans l'ordre, avec le nombre de défaites de suite juste avant et juste après chacune.</summary>
+    static IEnumerable<(MatchRecord match, int before, int after)> LossRuns(IEnumerable<MatchRecord> games, string me)
     {
-        var found = new HashSet<string>();
         int losses = 0;
         long lastEnd = 0;
         foreach (var m in games.OrderBy(m => m.StartMs))
         {
             if (m.StartMs - lastEnd > BreakMs) losses = 0;
-            if (losses >= 2) found.Add(m.MatchId);
+            int before = losses;
             losses = m.WinningTeam != null && m.Find(me)?.TeamId != m.WinningTeam ? losses + 1 : 0;
             lastEnd = m.StartMs + m.LengthMs;
+            yield return (m, before, losses);
         }
-        return found;
+    }
+
+    /// <summary>Parties lancées juste après deux défaites de suite (tous modes suivis confondus).</summary>
+    public static HashSet<string> AfterTwoLosses(IEnumerable<MatchRecord> games, string me) =>
+        LossRuns(games, me).Where(r => r.before >= 2).Select(r => r.match.MatchId).ToHashSet();
+
+    /// <param name="Losses">Défaites de suite.</param>
+    /// <param name="After">Tes parties lancées après deux défaites de suite.</param>
+    /// <param name="Rest">Toutes les autres.</param>
+    public sealed record Pause(int Losses, Totals After, Totals Rest)
+    {
+        bool Known => After.Decided >= MinGames && Rest.Decided >= MinGames;
+        bool Worse => Math.Round(After.WinRate) < Math.Round(Rest.WinRate);
+
+        public string Title => $"{Losses} défaites d'affilée" + (!Known || Worse ? " : une petite pause ?" : "");
+        public string Advice => !Known
+            ? $"Ton win rate dans ce cas s'affichera dès {MinGames} parties jouées juste après deux défaites ({After.Decided} pour l'instant)."
+            : $"Dans ce cas, tu gagnes {After.WinRate:0} % de tes parties ({After.Decided} jouées), contre {Rest.WinRate:0} % le reste du temps."
+              + (Worse ? "" : " Tu peux enchaîner.");
+    }
+
+    /// <summary>Alerte à montrer après cette partie, null si elle ne termine pas une série d'au moins deux défaites.</summary>
+    public static Pause PauseAfter(IEnumerable<MatchRecord> games, string me, MatchRecord last)
+    {
+        var upTo = games.Where(m => m.StartMs <= last.StartMs).ToList();
+        int losses = LossRuns(upTo, me).Where(r => r.match.MatchId == last.MatchId).Select(r => r.after).FirstOrDefault();
+        if (losses < 2) return null;
+        var after = AfterTwoLosses(upTo, me);
+        return new(losses, new Totals(upTo.Where(m => after.Contains(m.MatchId)), me), new Totals(upTo.Where(m => !after.Contains(m.MatchId)), me));
     }
 }
 

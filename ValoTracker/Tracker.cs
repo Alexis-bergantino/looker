@@ -53,6 +53,32 @@ public sealed class Tracker
     /// <summary>Partie suivie en live terminée : ses stats finales sont disponibles.</summary>
     public event Action<MatchRecord> MatchFinished;
 
+    /// <summary>Une sélection d'agent ou une partie commence.</summary>
+    public event Action GameStarting;
+    /// <summary>Retour dans les menus, stats finales et RR arrivés : le bilan de la partie peut s'afficher.</summary>
+    public event Action<MatchRecord> MatchRecapReady;
+
+    MatchRecord _recap;        // partie finie dont le bilan n'a pas encore été montré
+    int _recapTries;
+    DateTime _nextRecap;
+
+    /// <summary>Annonce le bilan. Le RR arrive parfois après les stats : on l'attend un peu, sans insister.</summary>
+    async Task AnnounceRecapAsync()
+    {
+        bool NoRr() => _recap.Queue == "competitive" && MyRank?.Tier > 2 && !Store.Rr.Any(p => p.MatchId == _recap.MatchId);
+        if (NoRr() && _recapTries > 0)
+        {
+            await SyncRrAsync();
+            if (!NoRr()) await RefreshMyRankAsync();   // le rang lu avant était celui d'avant la partie
+        }
+        if (NoRr() && ++_recapTries < 4) { _nextRecap = DateTime.UtcNow.AddSeconds(15); return; }
+        var m = _recap;
+        // Une sélection d'agent a pu commencer pendant les requêtes : rien par-dessus le jeu
+        if (await Api.GetLoopStateAsync() is "PREGAME" or "INGAME") return;
+        _recap = null;
+        MatchRecapReady?.Invoke(m);
+    }
+
     void CheckFinished()
     {
         if (_finishedMatchId != null && Store.Matches.TryGetValue(_finishedMatchId, out var m))
@@ -60,6 +86,7 @@ public sealed class Tracker
             _finishedMatchId = null;
             if (_state is "PREGAME" or "INGAME") return;   // une nouvelle partie est déjà affichée
             _statsCts?.Cancel();                           // sinon l'ancienne liste pourrait revenir par-dessus
+            if (Store.StandardQueue(m.Queue)) { _recap = m; _recapTries = 0; _nextRecap = DateTime.MinValue; }
             MatchFinished?.Invoke(m);
         }
     }
@@ -137,6 +164,7 @@ public sealed class Tracker
         _wasRunning = running;
         if (!running)
         {
+            _recap = null;   // le récap de session prend le relais
             Api.Reset(); _state = null; _liveMatchId = null; _historySynced = _initialized = _pendingSync = false;
             IntervalMs = 15000;
             Status?.Invoke("En attente de Valorant… (aucune requête réseau)");
@@ -184,6 +212,7 @@ public sealed class Tracker
             var previous = _state;
             _state = state;
             _pregameLoaded = false;
+            if (state is "PREGAME" or "INGAME") { _recap = null; GameStarting?.Invoke(); }
             if (state == "PREGAME") await LoadPregameAsync();
             else if (state == "INGAME") await LoadCoreGameAsync();
             else if (state == "MENUS")
@@ -215,6 +244,8 @@ public sealed class Tracker
             if ((added > 0 && arrived) || _syncAttempts >= 14) _pendingSync = false;   // ~12 min de tentatives
             else _nextSync = DateTime.UtcNow.AddSeconds(_syncAttempts < 6 ? 30 : 60);
         }
+
+        if (_recap != null && state == "MENUS" && DateTime.UtcNow >= _nextRecap) await AnnounceRecapAsync();
     }
 
     /// <summary>Mode test (--demo) : remplit "Partie en cours" avec les joueurs de ta dernière partie.</summary>

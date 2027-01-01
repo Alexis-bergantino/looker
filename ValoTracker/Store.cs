@@ -267,6 +267,10 @@ public sealed class Config
     public bool ShowSplash { get; set; } = true;
     /// <summary>Afficher un récap quand Valorant se ferme.</summary>
     public bool SessionRecap { get; set; } = true;
+    /// <summary>Afficher le bilan de chaque partie au retour dans les menus.</summary>
+    public bool MatchRecap { get; set; } = true;
+    /// <summary>Prévenir après deux défaites d'affilée.</summary>
+    public bool PauseAlert { get; set; } = true;
     /// <summary>Dernière vérification de mise à jour sur GitHub.</summary>
     public DateTime LastUpdateCheck { get; set; }
     /// <summary>Vérifier chaque jour s'il existe une nouvelle version et la proposer.</summary>
