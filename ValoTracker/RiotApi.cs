@@ -188,6 +188,7 @@ public sealed class RiotApi
     }
 
     public Task<JsonNode> RemoteGetAsync(string url) => RemoteAsync(HttpMethod.Get, url, null);
+    public Task<JsonNode> RemotePostAsync(string url, string jsonBody) => RemoteAsync(HttpMethod.Post, url, jsonBody);
     public Task<JsonNode> RemotePutAsync(string url, string jsonBody) => RemoteAsync(HttpMethod.Put, url, jsonBody);
 
     /// <summary>Code HTTP de la dernière réponse Riot (0 = pas de réponse).</summary>
@@ -287,6 +288,15 @@ public sealed class RiotApi
     public Task<JsonNode> GetMatchDetailsAsync(string id) => RemoteGetAsync($"{Pd}/match-details/v1/matches/{id}");
     public Task<JsonNode> GetHistoryAsync(string puuid, int start, int end)
         => RemoteGetAsync($"{Pd}/match-history/v1/history/{puuid}?startIndex={start}&endIndex={end}");
+
+    public Task<JsonNode> GetContractsAsync() => RemoteGetAsync($"{Pd}/contracts/v1/contracts/{Puuid}");
+
+    /// <summary>Boutique du compte (lecture seule).</summary>
+    public async Task<JsonNode> GetShopAsync()
+    {
+        var j = await RemotePostAsync($"{Pd}/store/v3/storefront/{Puuid}", "{}");
+        return j ?? (LastStatus is 404 or 405 ? await RemoteGetAsync($"{Pd}/store/v2/storefront/{Puuid}") : null);   // ancienne adresse
+    }
 
     /// <summary>ID de l'acte en cours (pour lire le rang de l'acte actuel et pas celui d'un ancien acte).</summary>
     public async Task<string> GetCurrentActIdAsync()

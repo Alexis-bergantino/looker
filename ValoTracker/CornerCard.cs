@@ -24,6 +24,15 @@ public abstract class CornerCard : Form
         Click += (_, _) => Close();
         _close.Interval = seconds * 1000;
         _close.Tick += (_, _) => Close();
+        AgentIcons.Updated += Arrived;
+        WebImages.Updated += Arrived;
+    }
+
+    /// <summary>Une image vient d'être téléchargée (depuis un autre fil).</summary>
+    void Arrived()
+    {
+        try { if (IsHandleCreated && !IsDisposed) BeginInvoke(Invalidate); }
+        catch (InvalidOperationException) { /* carte fermée entre-temps */ }
     }
 
     protected void ShowInCorner(Size size)
@@ -71,6 +80,8 @@ public abstract class CornerCard : Form
         if (disposing)
         {
             _close.Dispose();
+            AgentIcons.Updated -= Arrived;
+            WebImages.Updated -= Arrived;
             if (_current == this) _current = null;
         }
         base.Dispose(disposing);

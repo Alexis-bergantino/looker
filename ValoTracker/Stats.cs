@@ -26,6 +26,25 @@ public static class Sides
     public static Dictionary<string, SideTally> Compute(JsonArray rounds, string queue, Func<string, string> teamOf)
     {
         var result = new Dictionary<string, SideTally>();
+        if (HalfLength(queue) == 0 || rounds == null) return result;
+        result["Red"] = new(); result["Blue"] = new();
+        var attackers = Attackers(rounds, queue, teamOf);
+        int index = -1;
+        foreach (var r in rounds)
+        {
+            index++;
+            if (!attackers.TryGetValue((int?)r?["roundNum"] ?? index, out var attacker)) continue;
+            var atk = result[attacker]; var def = result[attacker == "Red" ? "Blue" : "Red"];
+            atk.AtkPlayed++; def.DefPlayed++;
+            if ((string)r["winningTeam"] == attacker) atk.AtkWon++; else def.DefWon++;
+        }
+        return result;
+    }
+
+    /// <summary>Équipe qui attaque à chaque round dont le côté est connu.</summary>
+    public static Dictionary<int, string> Attackers(JsonArray rounds, string queue, Func<string, string> teamOf)
+    {
+        var result = new Dictionary<int, string>();
         int half = HalfLength(queue);
         if (half == 0 || rounds == null) return result;
 
@@ -34,9 +53,11 @@ public static class Sides
         bool Overtime(int n) => n >= half * 2;
         bool Swapped(int n) => Overtime(n) ? (n - half * 2) % 2 == 1 : n >= half;
 
-        var played = new List<(int n, string winner, string attacker)>();
+        var played = new List<(int n, string attacker)>();
+        int index = -1;
         foreach (var r in rounds)
         {
+            index++;
             var winner = (string)r?["winningTeam"];
             if (winner is not (Red or Blue) || (string)r["roundResult"] == "Surrendered") continue;   // abandon : round pas joué
             string attacker = null;
@@ -45,14 +66,14 @@ public static class Sides
             if (role.StartsWith("Attack", StringComparison.OrdinalIgnoreCase)) attacker = winner;
             else if (role.StartsWith("Defen", StringComparison.OrdinalIgnoreCase)) attacker = Other(winner);
             else if (!string.IsNullOrEmpty(planter) && teamOf(planter) is Red or Blue) attacker = teamOf(planter);
-            played.Add(((int?)r["roundNum"] ?? played.Count, winner, attacker));
+            played.Add(((int?)r["roundNum"] ?? index, attacker));
         }
 
         // Équipe qui attaque en premier, d'après les rounds dont le côté est sûr
         string First(bool overtime)
         {
             int red = 0, blue = 0;
-            foreach (var (n, _, attacker) in played)
+            foreach (var (n, attacker) in played)
                 if (attacker != null && Overtime(n) == overtime)
                     if ((Swapped(n) ? Other(attacker) : attacker) == Red) red++; else blue++;
             if (red == blue) return overtime ? null : Red;   // temps réglementaire : Riot fait attaquer Red en premier
@@ -60,15 +81,11 @@ public static class Sides
         }
         string first = First(false), firstOvertime = First(true);
 
-        result[Red] = new(); result[Blue] = new();
-        foreach (var (n, winner, known) in played)
+        foreach (var (n, known) in played)
         {
             var start = Overtime(n) ? firstOvertime : first;
             var attacker = known ?? (start == null ? null : Swapped(n) ? Other(start) : start);
-            if (attacker == null) continue;
-            var atk = result[attacker]; var def = result[Other(attacker)];
-            atk.AtkPlayed++; def.DefPlayed++;
-            if (winner == attacker) atk.AtkWon++; else def.DefWon++;
+            if (attacker != null) result[n] = attacker;
         }
         return result;
     }

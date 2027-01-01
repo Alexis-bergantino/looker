@@ -39,6 +39,8 @@ public sealed class MatchRecord
     public Dictionary<string, SideTally> Sides { get; set; }
     /// <summary>Ton détail round par round. Null = pas encore lu.</summary>
     public RoundDetails Mine { get; set; }
+    /// <summary>Rounds, duels et positions. Null = pas encore lu.</summary>
+    public RoundLog Log { get; set; }
 
     public DateTime Start => DateTimeOffset.FromUnixTimeMilliseconds(StartMs).LocalDateTime;
     public PlayerResult Find(string puuid) => Players.FirstOrDefault(p => p.Puuid == puuid);

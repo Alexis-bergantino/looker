@@ -27,6 +27,9 @@ public sealed class Store
     /// <summary>Image en bandeau de chaque carte (mapUrl -> adresse).</summary>
     public Dictionary<string, string> MapImages { get; private set; } = new();
     public Dictionary<string, string> WeaponNames { get; private set; } = new();
+    /// <summary>Plan de chaque carte (mapUrl -> plan).</summary>
+    public Dictionary<string, MapLayout> MapLayouts { get; private set; } = new();
+    public Extras Extras { get; private set; } = new();
     /// <summary>Actes, du plus ancien au plus récent (les prochains sont déjà annoncés).</summary>
     public List<Act> Acts { get; private set; } = new();
     public Config Config { get; private set; } = new();
@@ -49,7 +52,8 @@ public sealed class Store
         }
         Players = Read<Dictionary<string, KnownPlayer>>(PlayersFile) ?? new();
         var assets = Read<Assets>(AssetsFile);
-        if (assets != null) { AgentNames = assets.Agents ?? new(); MapNames = assets.Maps ?? new(); MapImages = assets.MapImages ?? new(); WeaponNames = assets.Weapons ?? new(); Acts = assets.Acts ?? new(); }
+        if (assets != null) { AgentNames = assets.Agents ?? new(); MapNames = assets.Maps ?? new(); MapImages = assets.MapImages ?? new(); WeaponNames = assets.Weapons ?? new(); Acts = assets.Acts ?? new(); MapLayouts = assets.MapLayouts ?? new(); }
+        Extras = Read<Extras>(ExtrasFile) ?? new();
         Config = Read<Config>(ConfigFile) ?? new Config();
 
         Games = Read<Dictionary<string, PlayerGames>>(GamesFile) ?? new();
@@ -66,7 +70,7 @@ public sealed class Store
     public async Task<SkinCatalog> SkinsAsync(bool force = false)
     {
         _skins ??= Read<SkinCatalog>(SkinsFile);
-        if (force || _skins == null || _skins.Skins.Count == 0 || _skins.Weapons.Count == 0 || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
+        if (force || _skins == null || _skins.Skins.Count == 0 || _skins.Weapons.Count == 0 || _skins.Sold.Count == 0 || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
         {
             try
             {
@@ -186,6 +190,8 @@ public sealed class Store
     }
 
     public void SavePlayers() => Write(PlayersFile, Players);
+    static readonly string ExtrasFile = Path.Combine(Dir, "extras.json");
+    public void SaveExtras() => Write(ExtrasFile, Extras);
     public void SaveConfig() => Write(ConfigFile, Config);
 
     /// <summary>Retient un pseudo. Une fois vu en incognito, le joueur reste masqué.</summary>
@@ -217,7 +223,7 @@ public sealed class Store
     /// <summary>Noms des agents et cartes en français, gardés en cache et rafraîchis tous les 3 jours (nouvel agent, nouvelle carte).</summary>
     public async Task RefreshAssetsAsync(RiotApi api)
     {
-        if (AgentNames.Count > 0 && MapNames.Count > 0 && MapImages.Count > 0 && WeaponNames.Count > 0 && Acts.Count > 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(AssetsFile)).TotalDays < 3) return;
+        if (AgentNames.Count > 0 && MapNames.Count > 0 && MapImages.Count > 0 && MapLayouts.Count > 0 && WeaponNames.Count > 0 && Acts.Count > 0 && (DateTime.UtcNow - File.GetLastWriteTimeUtc(AssetsFile)).TotalDays < 3) return;
         var a = await api.PublicGetAsync("https://valorant-api.com/v1/agents?isPlayableCharacter=true&language=fr-FR");
         var m = await api.PublicGetAsync("https://valorant-api.com/v1/maps?language=fr-FR");
         if (a?["data"] is JsonArray aa)
@@ -226,6 +232,7 @@ public sealed class Store
         {
             var maps = ma.Where(x => x?["mapUrl"] != null).GroupBy(x => (string)x["mapUrl"]).ToList();
             MapNames = maps.ToDictionary(g => g.Key, g => (string)g.First()["displayName"]);
+            MapLayouts = maps.Select(g => (g.Key, plan: MapLayout.Read(g.First()))).Where(x => x.plan != null).ToDictionary(x => x.Key, x => x.plan);
             MapImages = maps.Where(g => g.First()["listViewIcon"] != null).ToDictionary(g => g.Key, g => (string)g.First()["listViewIcon"]);
         }
         var s = await api.PublicGetAsync("https://valorant-api.com/v1/seasons?language=fr-FR");
@@ -240,7 +247,7 @@ public sealed class Store
             if (w?["data"] is JsonArray wa)
                 WeaponNames = wa.Where(x => x != null).ToDictionary(x => ((string)x["uuid"]).ToLowerInvariant(), x => (string)x["displayName"]);
         }
-        if (a != null && m != null && AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames, MapImages = MapImages, Weapons = WeaponNames, Acts = Acts });
+        if (a != null && m != null && AgentNames.Count > 0) Write(AssetsFile, new Assets { Agents = AgentNames, Maps = MapNames, MapImages = MapImages, MapLayouts = MapLayouts, Weapons = WeaponNames, Acts = Acts });
     }
 
     sealed class Assets
@@ -248,6 +255,7 @@ public sealed class Store
         public Dictionary<string, string> Agents { get; set; }
         public Dictionary<string, string> Maps { get; set; }
         public Dictionary<string, string> MapImages { get; set; }
+        public Dictionary<string, MapLayout> MapLayouts { get; set; }
         public Dictionary<string, string> Weapons { get; set; }
         public List<Act> Acts { get; set; }
     }
@@ -271,6 +279,11 @@ public sealed class Config
     public bool MatchRecap { get; set; } = true;
     /// <summary>Prévenir après deux défaites d'affilée.</summary>
     public bool PauseAlert { get; set; } = true;
+    /// <summary>Prévenir quand un skin voulu est en vente.</summary>
+    public bool ShopAlert { get; set; } = true;
+    public List<WishedSkin> Wishlist { get; set; } = new();
+    /// <summary>Objectifs de la semaine (voir PersonalGoals) : identifiant -> valeur visée.</summary>
+    public Dictionary<string, double> WeekGoals { get; set; } = new();
     /// <summary>Dernière vérification de mise à jour sur GitHub.</summary>
     public DateTime LastUpdateCheck { get; set; }
     /// <summary>Vérifier chaque jour s'il existe une nouvelle version et la proposer.</summary>

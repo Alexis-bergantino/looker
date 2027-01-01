@@ -76,7 +76,81 @@ public sealed class Tracker
         // Une sélection d'agent a pu commencer pendant les requêtes : rien par-dessus le jeu
         if (await Api.GetLoopStateAsync() is "PREGAME" or "INGAME") return;
         _recap = null;
+        var later = DateTime.UtcNow.AddSeconds(25);   // une alerte boutique ne doit pas remplacer le bilan à l'écran
+        if (_nextExtras < later) _nextExtras = later;
         MatchRecapReady?.Invoke(m);
+    }
+
+    // ---------- Boutique et battle pass ----------
+
+    /// <summary>Boutique ou battle pass mis à jour.</summary>
+    public event Action ExtrasChanged;
+    /// <summary>Des skins que tu veux sont en vente.</summary>
+    public event Action<List<ShopOffer>> WishedOnSale;
+    DateTime _nextExtras;
+    BattlePass _passDefinition;
+    bool _passStale;           // une partie a pu faire avancer le battle pass
+
+    /// <summary>Dans les menus seulement : la boutique une fois par jour, le battle pass à la connexion puis après chaque partie.</summary>
+    async Task RefreshExtrasAsync()
+    {
+        _nextExtras = DateTime.UtcNow.AddMinutes(10);   // en cas d'échec
+        var x = Store.Extras;
+        bool shopDue = x.Shop?.Puuid != Api.Puuid || x.Shop.EndsUtc <= DateTime.UtcNow, ok = true;
+        if (shopDue) ok = await LoadShopAsync();
+        if (_passStale) { if (await LoadPassAsync()) _passStale = false; else ok = false; }
+        Store.SaveExtras();
+        ExtrasChanged?.Invoke();
+        if (ok) _nextExtras = x.Shop.EndsUtc.AddSeconds(30);
+        AnnounceWishes();
+    }
+
+    async Task<bool> LoadShopAsync()
+    {
+        var j = await Api.GetShopAsync();
+        if (j == null) return false;
+        var cat = await Store.SkinsAsync();
+        bool unknown = false;
+        ShopOffer Describe(string id) { var o = cat?.Describe(id); unknown |= o == null; return o; }
+        var shop = Shop.Parse(j, Api.Puuid, DateTime.UtcNow, Describe);
+        if (unknown && cat != null && (DateTime.UtcNow - cat.Updated).TotalHours >= 6)   // skin sorti depuis le dernier catalogue
+        {
+            cat = await Store.SkinsAsync(force: true);
+            shop = Shop.Parse(j, Api.Puuid, DateTime.UtcNow, Describe);
+        }
+        Theme.TrimMemory();
+        if (shop == null) return false;
+        Store.Extras.Shop = shop;
+        return true;
+    }
+
+    async Task<bool> LoadPassAsync()
+    {
+        if (_actId == null) return true;   // acte inconnu : rien à chercher
+        var pass = _passDefinition ?? Store.Extras.Pass;
+        if (pass?.ActId != _actId)
+        {
+            var catalog = await Api.PublicGetAsync("https://valorant-api.com/v1/contracts?language=fr-FR");   // gros fichier : une fois par acte
+            if (catalog == null) return false;
+            pass = _passDefinition = BattlePass.FromCatalog(catalog, _actId);
+            if (pass == null) return true;   // pas encore publié : on reverra à la prochaine partie
+        }
+        if (!pass.Update(await Api.GetContractsAsync(), Api.Puuid, DateTime.UtcNow)) return false;
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        pass.StartMs = Store.Acts.LastOrDefault(a => a.StartMs <= now)?.StartMs ?? 0;
+        pass.EndMs = Store.Acts.FirstOrDefault(a => a.StartMs > now)?.StartMs ?? 0;
+        Store.Extras.Pass = pass;
+        return true;
+    }
+
+    void AnnounceWishes()
+    {
+        if (Store.Extras.Shop is not { Alerted: false } shop || shop.Puuid != Api.Puuid || !Store.Config.ShopAlert) return;
+        var found = shop.Offers.Concat(shop.Night).Where(o => Store.Config.Wishlist.Any(w => w.Id == o.Skin)).ToList();
+        if (found.Count == 0) return;
+        shop.Alerted = true;
+        Store.SaveExtras();
+        WishedOnSale?.Invoke(found);
     }
 
     void CheckFinished()
@@ -187,7 +261,8 @@ public sealed class Tracker
             foreach (var kv in await Api.GetNamesAsync(new[] { Api.Puuid })) Store.RememberPlayer(kv.Key, kv.Value, null); // ton propre pseudo
             _actId = await Api.GetCurrentActIdAsync() ?? _actId;
             await RefreshMyRankAsync();
-            _initialized = true;
+            _initialized = _passStale = true;
+            _nextExtras = DateTime.MinValue;
             Status?.Invoke($"Connecté ({Api.Region.ToUpperInvariant()}).");
         }
 
@@ -238,7 +313,7 @@ public sealed class Tracker
         {
             var added = await SyncHistoryAsync(5);
             _syncAttempts++;
-            if (added > 0) { await RefreshMyRankAsync(); await SyncRrAsync(); }
+            if (added > 0) { _passStale = true; _nextExtras = DateTime.MinValue; await RefreshMyRankAsync(); await SyncRrAsync(); }
             // fini quand la partie suivie est arrivée (ou qu'une autre a déjà commencé)
             bool arrived = _finishedMatchId == null || _finishedMatchId == _liveMatchId;
             if ((added > 0 && arrived) || _syncAttempts >= 14) _pendingSync = false;   // ~12 min de tentatives
@@ -246,6 +321,7 @@ public sealed class Tracker
         }
 
         if (_recap != null && state == "MENUS" && DateTime.UtcNow >= _nextRecap) await AnnounceRecapAsync();
+        else if (_recap == null && !_pendingSync && state == "MENUS" && DateTime.UtcNow >= _nextExtras) await RefreshExtrasAsync();
     }
 
     /// <summary>Mode test (--demo) : remplit "Partie en cours" avec les joueurs de ta dernière partie.</summary>
@@ -646,7 +722,7 @@ public sealed class Tracker
     {
         _detailsToFill.Clear();
         foreach (var m in Store.Matches.Values
-                     .Where(m => (m.Sides == null || m.Mine?.Puuid != Me) && Store.StandardQueue(m.Queue) && m.Find(Me ?? "") != null)
+                     .Where(m => (m.Sides == null || m.Log?.Puuid != Me || m.Mine?.Puuid != Me) && Store.StandardQueue(m.Queue) && m.Find(Me ?? "") != null)
                      .OrderByDescending(m => m.StartMs).Take(DetailsPerSession))
             _detailsToFill.Enqueue(m.MatchId);
     }
@@ -659,7 +735,8 @@ public sealed class Tracker
         if (d == null && Api.LastStatus != 404) { _detailsToFill.Clear(); return; }   // panne ou limite : on reprendra au prochain lancement
         var fresh = d == null ? null : ParseMatch(d, Me);
         m.Sides = fresh?.Sides ?? m.Sides ?? new();      // 404 : partie trop ancienne, on n'y revient plus
-        m.Mine = fresh?.Mine ?? new RoundDetails { Puuid = Me };
+        m.Mine = fresh?.Mine ?? (m.Mine?.Puuid == Me ? m.Mine : new RoundDetails { Puuid = Me });
+        m.Log = fresh?.Log ?? new RoundLog { Puuid = Me };
         Store.SaveMatch(m);
         if (_detailsToFill.Count % 10 == 0) MatchesChanged?.Invoke();
     }
@@ -730,7 +807,11 @@ public sealed class Tracker
                     }
         rec.Sides = Sides.Compute(d["roundResults"] as JsonArray, rec.Queue, id => byId.TryGetValue(id, out var p) ? p.TeamId : null);
         if (me != null && Store.StandardQueue(rec.Queue))
-            rec.Mine = RoundDetails.Compute(d["roundResults"] as JsonArray, me, rec.Players.ToDictionary(p => p.Puuid, p => p.TeamId ?? ""), d["kills"] as JsonArray);
+        {
+            var teamOf = rec.Players.ToDictionary(p => p.Puuid, p => p.TeamId ?? "");
+            rec.Mine = RoundDetails.Compute(d["roundResults"] as JsonArray, me, teamOf, d["kills"] as JsonArray);
+            rec.Log = RoundLog.Compute(d["roundResults"] as JsonArray, rec.Queue, me, teamOf, d["kills"] as JsonArray);
+        }
         return rec;
     }
 

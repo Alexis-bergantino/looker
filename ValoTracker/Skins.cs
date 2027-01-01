@@ -23,6 +23,7 @@ public sealed class SkinCatalog
     public DateTime Updated { get; set; }
     public Dictionary<string, SkinEntry> Skins { get; set; } = new();
     public Dictionary<string, string> Chromas { get; set; } = new();   // chroma → image
+    public Dictionary<string, string> Sold { get; set; } = new();      // identifiant vendu en boutique (niveau 1) → skin
     public Dictionary<string, TierEntry> Tiers { get; set; } = new();
     public Dictionary<string, string> Weapons { get; set; } = new();   // toutes les armes : uuid → nom
 
@@ -73,10 +74,20 @@ public sealed class SkinCatalog
                             if (ci != null) cat.Chromas[Get(c, "uuid")] = ci;
                             icon ??= ci;
                         }
+                    if (s.TryGetProperty("levels", out var levels) && levels.GetArrayLength() > 0 && Get(levels[0], "uuid") is { } sold) cat.Sold[sold] = Get(s, "uuid");
                     cat.Skins[Get(s, "uuid")] = new SkinEntry { Weapon = wid, Name = Get(s, "displayName"), Icon = icon, Tier = Get(s, "contentTierUuid") };
                 }
             }
         return cat;
+    }
+
+    /// <summary>Skin vendu en boutique, ou null s'il n'est pas dans le catalogue.</summary>
+    public ShopOffer Describe(string id)
+    {
+        if (!Skins.ContainsKey(id) && !Sold.TryGetValue(id, out id)) return null;
+        var s = Skins[id];
+        var tier = s.Tier == null ? null : Tiers.GetValueOrDefault(s.Tier);
+        return new ShopOffer { Skin = id, Name = s.Name, Icon = s.Icon, Tier = tier?.Name, Color = tier?.Color };
     }
 
     /// <summary>Passe à true si un skin absent du catalogue a été rencontré (nouveau bundle).</summary>
@@ -106,7 +117,7 @@ public sealed class SkinCatalog
         return list.OrderBy(s => Main.All(m => m.label != s.Weapon)).ThenByDescending(s => Main.Any(m => m.label == s.Weapon) ? 0 : s.TierRank).ToList();
     }
 
-    static Color ParseColor(string rrggbbaa)
+    public static Color ParseColor(string rrggbbaa)
     {
         try { return Color.FromArgb(Convert.ToInt32(rrggbbaa[..2], 16), Convert.ToInt32(rrggbbaa[2..4], 16), Convert.ToInt32(rrggbbaa[4..6], 16)); }
         catch { return Theme.Muted; }
@@ -138,6 +149,10 @@ public static class WebImages
 
     /// <summary>Image recadrée pour remplir w×h, en transparence et en fondu vers la gauche : fond de ligne.</summary>
     public static Image Banner(string url, int w, int h) => Get(url, w, h, "b", LoadBanner);
+
+    /// <summary>Grande image, hors du cache en mémoire : à libérer par l'appelant.</summary>
+    public static Task<Image> LoadAsync(string url, int w, int h) => url?.StartsWith("https://media.valorant-api.com/") != true ? Task.FromResult<Image>(null)
+        : Task.Run(() => Web.LoadOrDownloadAsync(url, Path.Combine(Dir, Key(url) + ".png"), f => Load(f, w, h)));
 
     static Image Get(string url, int w, int h, string kind, Func<string, int, int, Image> load)
     {

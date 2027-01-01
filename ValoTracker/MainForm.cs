@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace ValoTracker;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
     static readonly CultureInfo Fr = CultureInfo.GetCultureInfo("fr-FR");
     static readonly bool TestMode = Environment.GetCommandLineArgs().Contains("--test");
@@ -145,12 +145,12 @@ public sealed class MainForm : Form
 
         Text = "Looker";
         Width = 1240; Height = 760;
-        MinimumSize = new Size(980, 560);
+        MinimumSize = new Size(1060, 560);
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Theme.Body;
         Icon = Brand.AppIcon;
         StartPosition = FormStartPosition.CenterScreen;
         RestoreWindow();
-        if (TestMode) { StartPosition = FormStartPosition.Manual; Location = new Point(-4000, -4000); }
+        if (TestMode && !Environment.GetCommandLineArgs().Contains("--onscreen")) { StartPosition = FormStartPosition.Manual; Location = new Point(-4000, -4000); }
 
         Controls.Add(_content);
         Controls.Add(BuildHeader());
@@ -164,6 +164,7 @@ public sealed class MainForm : Form
         AddPage("Agents", AgentsPage());
         AddPage("Historique", HistoryPage());
         AddPage("Joueurs", PeoplePage());
+        AddPage("Boutique", ShopPage());
         AddPage("Réglages", SettingsPage());
         FitNav();
         // Décor de fond : les conteneurs unis deviennent transparents pour le laisser voir
@@ -194,6 +195,8 @@ public sealed class MainForm : Form
         AgentBanners.Updated += () => Ui(() => { _live.Repaint(); _finished.Repaint(); });
         _t.GameStarting += () => Ui(CornerCard.CloseCurrent);
         _t.MatchRecapReady += m => Ui(() => MatchCard.TryShow(_t.Store, _t.Me, m));
+        _t.ExtrasChanged += () => Ui(() => { RefreshPass(); RefreshShop(); });
+        _t.WishedOnSale += found => Ui(() => ShopCard.Show(found));
         _t.SessionEnded += start => Ui(() => { if (_t.Store.Config.SessionRecap && _t.Me != null) SessionRecap.TryShow(_t.Store, _t.Me, start); });
         _t.ValorantStarted += () => Ui(() => { if (_t.Store.Config.OpenWithValorant && !Visible) RestoreFromTray(); });
 
@@ -283,6 +286,7 @@ public sealed class MainForm : Form
             }));
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-match") && MyMatches().FirstOrDefault(m => Store.StandardQueue(m.Queue)) is { } justPlayed)
             MatchCard.TryShow(_t.Store, _t.Me, justPlayed);
+        if (TestMode) RunExtraTests();
         if (TestMode && Environment.GetCommandLineArgs().Contains("--test-recap") && _t.Me != null)
         {
             var last = MyMatches().FirstOrDefault();
@@ -384,7 +388,7 @@ public sealed class MainForm : Form
     /// <summary>Skins, images de cartes ou insignes de rang arrivés : seul l'onglet affiché se redessine vraiment.</summary>
     void RepaintImages()
     {
-        foreach (var c in new Control[] { _live, _finished, _last10, _matches, _mapsList, _weapons, _chart, _goalCard, _tRank, _pRank, _pBest }) c.Invalidate();
+        foreach (var c in new Control[] { _live, _finished, _last10, _matches, _mapsList, _weapons, _chart, _goalCard, _shopDay, _shopNight, _wishes, _wWeek[6], _tRank, _pRank, _pBest }) c.Invalidate();
         foreach (Form f in OwnedForms) f.Invalidate(true);
     }
 
@@ -422,7 +426,7 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Onglet de chaque valeur de Config.StartPage : les anciennes gardent leur sens, les nouvelles s'ajoutent à la fin.</summary>
-    static readonly int[] StartPages = { 0, 1, 2, 4, 6, 7, 5, 3 };
+    static readonly int[] StartPages = { 0, 1, 2, 4, 6, 7, 5, 3, 8 };
 
     void ShowPage(int index)
     {
@@ -503,25 +507,28 @@ public sealed class MainForm : Form
         var bar = Bar(_momentModes);
         _momentModes.Changed += _ => RefreshMoments();
         var moments = Stack(bar, new TileGrid(3, _mHour, _mDay, _mTilt), _moments);
-        moments.Dock = DockStyle.Fill; moments.Visible = false;
 
-        var views = new ChipBar("Courbe de RR", "Meilleurs moments");
-        views.Changed += i => { rr.Visible = i == 0; moments.Visible = i == 1; };
-        return Stack(Heading("Progression"), Spacer(6), Bar(views), rr, moments);
+        var pages = new Control[] { rr, FormPage(), moments, GoalsPage(), PassPage() };
+        foreach (var p in pages) { p.Dock = DockStyle.Fill; p.Visible = p == rr; }
+        var views = new ChipBar("Courbe de RR", "Ta forme", "Meilleurs moments", "Objectifs", "Battle pass");
+        views.Changed += i => { for (int k = 0; k < pages.Length; k++) pages[k].Visible = k == i; };
+        TestChip(views, 2);
+        return Stack(pages.Prepend(Bar(views)).Prepend(Spacer(6)).Prepend(Heading("Progression")).ToArray());
     }
 
     Control StatsPage()
     {
         var summary = Stack(new TileGrid(4, _sFirst, _sFirstDeath, _sClutch, _sMulti, _sKills, _sAcs, _sStreak, _sAdr), _acts);
-        var pages = new Control[] { summary, _weapons, _duos };
+        var pages = new Control[] { summary, _weapons, _duos, _eco, WeekPage() };
         foreach (var p in pages) { p.Dock = DockStyle.Fill; p.Visible = p == summary; }
-        var views = new ChipBar("Résumé", "Armes", "Duos") { Margin = new Padding(0, 0, 28, 0) };
+        var views = new ChipBar("Résumé", "Armes", "Duos", "Économie", "Semaine") { Margin = new Padding(0, 0, 28, 0) };
         views.Changed += i => { for (int k = 0; k < pages.Length; k++) pages[k].Visible = k == i; };
+        TestChip(views, 3);
         _statModes.Changed += _ => RefreshStats();
         _duos.RowActivated += r => { if (r.Tag is ValueTuple<string, string> t) OpenSheet(t.Item1, t.Item2); };
         var bar = Bar(views);
         bar.Controls.Add(_statModes);
-        return Stack(Heading("Mes stats"), Spacer(6), bar, summary, _weapons, _duos);
+        return Stack(pages.Prepend(bar).Prepend(Spacer(6)).Prepend(Heading("Mes stats")).ToArray());
     }
 
     static FlowLayoutPanel Bar(Control c)
@@ -542,6 +549,8 @@ public sealed class MainForm : Form
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Bg, WrapContents = false };
         _mapModes.Changed += _ => RefreshMaps();
         bar.Controls.Add(_mapModes);
+        bar.Controls.Add(new Label { Text = "Clique sur une carte pour voir où tu meurs.", AutoSize = true, ForeColor = Theme.Muted, Padding = new Padding(14, 9, 0, 0) });
+        _mapsList.RowActivated += r => { if (r.Tag is string map) OpenMap(map); };
         return Stack(Heading("Mes stats par carte"), Spacer(6), bar, _sideSummary, _mapsList);
     }
 
@@ -593,7 +602,7 @@ public sealed class MainForm : Form
             _t.Store.SaveConfig();
         });
 
-        var start = new ChipBar("En cours", "10 dernières", "Progression", "Cartes", "Historique", "Joueurs", "Agents", "Stats");
+        var start = new ChipBar("En cours", "10 dernières", "Progression", "Cartes", "Historique", "Joueurs", "Agents", "Stats", "Boutique");
         start.Select(Math.Clamp(cfg.StartPage, 0, StartPages.Length - 1));
         start.Changed += i => { cfg.StartPage = i; _t.Store.SaveConfig(); };
 
@@ -628,6 +637,7 @@ public sealed class MainForm : Form
             Group("NOTIFICATIONS"),
             Switch("Bilan de partie", "RR, K/D et ACS comparés à ta moyenne, au retour dans les menus.", cfg.MatchRecap, v => cfg.MatchRecap = v),
             Switch("Alerte pause", "Après deux défaites d'affilée, avec ton win rate habituel dans ce cas.", cfg.PauseAlert, v => cfg.PauseAlert = v),
+            Switch("Alerte boutique", "Quand un skin de ta liste est en vente.", cfg.ShopAlert, v => cfg.ShopAlert = v),
             Switch("Récap de session", "Victoires, RR et meilleure partie quand Valorant se ferme.", cfg.SessionRecap, v => cfg.SessionRecap = v),
             Group("MISES À JOUR"),
             Switch("Vérifier chaque jour", "Looker te propose les nouvelles versions.", cfg.DailyUpdateCheck, v => cfg.DailyUpdateCheck = v),
@@ -785,11 +795,15 @@ public sealed class MainForm : Form
         RefreshLast10();
         RefreshProgress();
         RefreshMoments();
+        RefreshForm();
+        RefreshGoals();
+        RefreshPass();
         RefreshStats();
         RefreshMaps();
         RefreshAgents();
         RefreshHistory();
         RefreshPeople();
+        RefreshShop();
     }
 
     List<MatchRecord> MyMatches(string queue = null)
@@ -1015,6 +1029,8 @@ public sealed class MainForm : Form
         ShowRecords(games, me);
         ShowActs(games, me);
         ShowDuos(games, me);
+        ShowEconomy(games, me);
+        ShowWeek(games, me);
     }
 
     void ShowRoundStats(List<MatchRecord> games, string me)
@@ -1185,7 +1201,7 @@ public sealed class MainForm : Form
                     Kd(k, d),
                     acs.ToString("0"),
                     shots > 0 ? $"{100.0 * head / shots:0} %" : "–")
-                { Accent = w + l == 0 ? Theme.Muted : WrColor(wr) == Theme.Text ? Theme.Muted : WrColor(wr), MapImage = _t.Store.MapImage(g.Key) });
+                { Accent = w + l == 0 ? Theme.Muted : WrColor(wr) == Theme.Text ? Theme.Muted : WrColor(wr), MapImage = _t.Store.MapImage(g.Key), Tag = g.Key });
             })
             .OrderByDescending(x => x.games).ThenByDescending(x => x.wr)
             .Select(x => x.row).ToList();
@@ -1322,7 +1338,7 @@ public sealed class MainForm : Form
         }
         lv.SetRows(rows);
         lv.RowActivated += r => { if (r.Tag is ValueTuple<string, string> t) OpenSheet(t.Item1, t.Item2); };
-        f.Controls.Add(lv);
+        AddMatchViews(f, lv, m);
         f.ShowDialog(this);
         f.Dispose();
     }

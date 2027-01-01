@@ -235,6 +235,9 @@ public sealed class CardList : Panel
         Invalidate();
     }
 
+    /// <summary>Hauteur pour tout montrer sans défiler.</summary>
+    public int FullHeight => HeaderH + RowsHeight + 8;
+
     int RowsHeight => _rows.Sum(r => r.Section != null ? _sectionH : _rowH + _gap);
 
     void MeasureRows()
@@ -777,6 +780,7 @@ public sealed class GoalCard : Control
     string _sub = "";
     Color _subColor = Theme.Muted;
     int _tier, _goal, _from, _value;
+    float? _progress;
 
     public GoalCard(params Control[] buttons)
     {
@@ -789,8 +793,11 @@ public sealed class GoalCard : Control
 
     public void Set(string title, string sub, Color? subColor = null)
     {
-        Text = title; _sub = sub; _subColor = subColor ?? Theme.Muted; _goal = 0; Invalidate();
+        Text = title; _sub = sub; _subColor = subColor ?? Theme.Muted; _goal = 0; _progress = null; Invalidate();
     }
+
+    /// <summary>Barre simple, de 0 à 1, sans insignes de rang.</summary>
+    public void SetProgress(double value) { _progress = (float)Math.Clamp(value, 0, 1); Invalidate(); }
 
     /// <summary>Barre de from à goal × 100, remplie jusqu'à value (mêmes unités que RrPoint.Value).</summary>
     public void SetBar(int tier, int goal, int from, int value)
@@ -815,13 +822,18 @@ public sealed class GoalCard : Control
         if (bar && RankIcons.Get(_tier, icon) is { } now) { g.DrawImage(now, 16, (CardH - icon) / 2, icon, icon); left = 16 + icon + 14; }
         if (bar && RankIcons.Get(_goal, icon) is { } aim) { g.DrawImage(aim, right - icon, (CardH - icon) / 2, icon, icon); right -= icon + 14; }
 
-        int top = bar ? 8 : 20;
+        int top = bar || _progress != null ? 8 : 20;
         TextRenderer.DrawText(g, Text, Theme.BodyBold, new Rectangle(left, top, right - left, 21), Theme.Text, L);
         TextRenderer.DrawText(g, _sub, Theme.Body, new Rectangle(left, top + 22, right - left, 20), _subColor, L);
-        if (!bar || right - left < 40) return;
+        if (!bar && _progress == null || right - left < 40) return;
 
         var track = new RectangleF(left, 61, right - left, 8);
         Theme.FillRound(g, Theme.Hover2, track, 4);
+        if (!bar)
+        {
+            if (_progress > 0) Theme.FillRound(g, _progress >= 1 ? Theme.Win : Color.FromArgb(120, 165, 210), track with { Width = Math.Max(8, track.Width * _progress.Value) }, 4);
+            return;
+        }
         float k = Math.Clamp((_value - _from) / (float)(_goal * 100 - _from), 0, 1);
         if (k > 0)
         {

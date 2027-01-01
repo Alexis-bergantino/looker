@@ -12,7 +12,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>LookerSetup</AssemblyName>
     <RootNamespace>LookerSetup</RootNamespace>
-    <Version>2.8.1</Version>
+    <Version>2.9.0</Version>
     <ApplicationIcon>..\ValoTracker\Assets\looker.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Un seul fichier LookerSetup.exe à distribuer -->
