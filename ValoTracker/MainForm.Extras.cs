@@ -245,7 +245,7 @@ public sealed partial class MainForm
         _t.Store.Config.Wishlist ??= new();
         var shop = _t.Store.Extras.Shop;
         var (open, night) = ShopState();
-        _shopHint.Text = open ? "Jusqu'à " + shop.EndsUtc.ToLocalTime().ToString("HH:mm", Fr) + ". Clique sur un skin pour le surveiller." : "Ouvre Valorant : ta boutique s'affiche ici dès que tu es dans les menus.";
+        _shopHint.Text = open ? "Jusqu'à " + shop.EndsUtc.ToLocalTime().ToString("HH:mm", Fr) + ". Clique sur un skin pour le surveiller." : (shop != null && shop.Puuid == _t.Me ? "Ta boutique a changé. " : "") + "Ouvre le Riot Client, pas besoin de lancer le jeu : elle s'affiche ici en une minute environ.";
         _shopDay.Visible = open; _shopNight.Visible = _nightHint.Visible = night;
         if (open) _shopDay.Set(shop.Offers, Wished);
         if (night) { _nightHint.Text = "Marché nocturne, jusqu'au " + shop.NightEndsUtc.ToLocalTime().ToString("d MMMM", Fr); _shopNight.Set(shop.Night, Wished); }

@@ -105,6 +105,29 @@ public sealed class Tracker
         AnnounceWishes();
     }
 
+    DateTime _nextOfflineShop;
+
+    /// <summary>
+    /// Jeu fermé et boutique périmée : le client Riot seul suffit pour lire la nouvelle.
+    /// Client fermé : rien ne part sur le réseau, on regarde de nouveau une minute plus tard.
+    /// </summary>
+    async Task ShopWithoutGameAsync()
+    {
+        _nextOfflineShop = DateTime.UtcNow.AddMinutes(1);
+        Api.FallbackRegion = Store.Config.Region;
+        try
+        {
+            if (!await Api.ConnectAsync()) return;
+            _nextOfflineShop = DateTime.UtcNow.AddMinutes(10);   // les serveurs Riot ne sont pas relancés plus souvent
+            if (Store.Config.MyPuuid != Api.Puuid) { Store.Config.MyPuuid = Api.Puuid; Store.SaveConfig(); MatchesChanged?.Invoke(); }
+            if (!await LoadShopAsync()) return;
+            Store.SaveExtras();
+            ExtrasChanged?.Invoke();
+            AnnounceWishes();
+        }
+        finally { Api.Reset(); }
+    }
+
     async Task<bool> LoadShopAsync()
     {
         var j = await Api.GetShopAsync();
@@ -243,6 +266,8 @@ public sealed class Tracker
             IntervalMs = 15000;
             Status?.Invoke("En attente de Valorant… (aucune requête réseau)");
             if (Demo && !_demoDone) await RunDemoAsync();
+            if (DateTime.UtcNow >= _nextOfflineShop && (Store.Extras.Shop == null || Store.Extras.Shop.Puuid != Me || Store.Extras.Shop.EndsUtc <= DateTime.UtcNow))
+                await ShopWithoutGameAsync();
             return;
         }
         IntervalMs = 5000;

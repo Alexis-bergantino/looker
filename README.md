@@ -38,7 +38,7 @@ Fermer la fenêtre la range dans la zone de notification (clic droit sur l'icôn
   **Meilleurs moments** : win rate selon l'heure, le jour et après deux défaites d'affilée.
 - **Cartes** : win rate, rounds gagnés en attaque et en défense, bilan, K/D, ACS et HS% sur chaque carte, filtrable par mode. Un clic sur une carte ouvre son plan avec les endroits où tu meurs et où tu fais tes kills, en attaque et en défense.
 - **Stats** : premiers kills et premières morts, clutchs, multikills, records, comparaison avec l'acte précédent, kills et tirs à la tête par arme, meilleurs duos, win rate selon l'achat (pistol, éco, achat partiel, full buy), bilan de la semaine.
-- **Boutique** : tes skins du jour et le marché nocturne. Looker prévient quand un skin de ta liste est en vente. Il lit la boutique, il n'achète rien.
+- **Boutique** : tes skins du jour et le marché nocturne, lus avec Valorant ou le Riot Client seul, puis gardés jusqu'au renouvellement. Looker prévient quand un skin de ta liste est en vente. Il lit la boutique, il n'achète rien.
 - **Détail d'une partie** (clic dans 10 dernières ou Historique) : scores, round par round, tes duels, et une image à coller sur Discord avec tes stats seulement.
 - **Agents** : parties, win rate, bilan, K/D, ACS, ADR et HS% avec chaque agent (sans le combat à mort), filtrable par mode.
 - **Historique** : toutes les parties enregistrées, filtre par mode.
@@ -65,11 +65,11 @@ Pas de lecture de la mémoire du jeu, rien n'est envoyé ailleurs : tout est dan
 
 ## Légèreté
 
-- Valorant fermé : un test de processus toutes les 15 s, zéro réseau.
+- Valorant fermé : un test de processus toutes les 15 s, zéro réseau, sauf une lecture de la boutique par jour si le Riot Client est ouvert.
 - Valorant ouvert : lecture de la présence locale toutes les 5 s ; les serveurs Riot ne sont contactés qu'aux changements d'état. Le win rate et les agents des 10 joueurs se chargent en arrière-plan à la sélection d'agent (une partie déjà téléchargée sert pour tous ses joueurs, et tout est mis en cache 6 h).
 - Boutique : une requête par jour. Battle pass : une à la connexion, puis une après chaque partie.
 - Rounds, duels et positions des parties enregistrées avant la v2.9 (attaque / défense, clutchs et armes avant la v2.8) : complétées dans les menus, une toutes les 5 s et 60 au plus par lancement.
-- Environ 25 Mo de RAM privée ; la mémoire est rendue au système après le démarrage et quand l'appli passe en arrière-plan.
+- Environ 60 Mo de RAM dans le Gestionnaire des tâches, fenêtre ouverte (mesuré le 01/01/2027) ; la mémoire est rendue au système après le démarrage et quand l'appli passe en arrière-plan.
 
 ## Stack
 
