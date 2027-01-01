@@ -27,9 +27,13 @@ public sealed class Shop
     public List<ShopOffer> Offers { get; set; } = new();
     public DateTime NightEndsUtc { get; set; }
     public List<ShopOffer> Night { get; set; } = new();
+    public int Format { get; set; }        // version du catalogue qui a donné les noms et les images
     public bool Alerted { get; set; }      // alerte déjà donnée pour ces offres
 
     const string Vp = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741";
+
+    /// <summary>À relire : autre compte, offres terminées, ou lues par une version précédente de Looker.</summary>
+    public bool Stale(string me) => Puuid != me || EndsUtc <= DateTime.UtcNow || Format != SkinCatalog.CurrentFormat;
 
     /// <param name="describe">Skin correspondant à l'identifiant vendu, null s'il est inconnu.</param>
     public static Shop Parse(JsonNode j, string puuid, DateTime now, Func<string, ShopOffer> describe)
@@ -47,7 +51,7 @@ public sealed class Shop
         }
         var shop = new Shop
         {
-            Puuid = puuid,
+            Puuid = puuid, Format = SkinCatalog.CurrentFormat,
             EndsUtc = now.AddSeconds((double?)j["SkinsPanelLayout"]["SingleItemOffersRemainingDurationInSeconds"] ?? 3600),
             Offers = daily.Select(o => Read(o, null)).Where(o => o != null).ToList()
         };

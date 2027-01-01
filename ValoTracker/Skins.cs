@@ -21,6 +21,9 @@ public sealed class SkinInfo
 public sealed class SkinCatalog
 {
     public DateTime Updated { get; set; }
+    /// <summary>À augmenter quand la lecture du catalogue change : l'ancien fichier est alors retéléchargé.</summary>
+    public const int CurrentFormat = 2;
+    public int Format { get; set; }
     public Dictionary<string, SkinEntry> Skins { get; set; } = new();
     public Dictionary<string, string> Chromas { get; set; } = new();   // chroma → image
     public Dictionary<string, string> Sold { get; set; } = new();      // identifiant vendu en boutique (niveau 1) → skin
@@ -48,7 +51,7 @@ public sealed class SkinCatalog
 
     public static async Task<SkinCatalog> DownloadAsync()
     {
-        var cat = new SkinCatalog { Updated = DateTime.UtcNow };
+        var cat = new SkinCatalog { Updated = DateTime.UtcNow, Format = CurrentFormat };
         using (var tiers = JsonDocument.Parse(await Web.Http.GetStringAsync("https://valorant-api.com/v1/contenttiers?language=fr-FR")))
             foreach (var t in tiers.RootElement.GetProperty("data").EnumerateArray())
                 cat.Tiers[Get(t, "uuid")] = new TierEntry
@@ -64,16 +67,16 @@ public sealed class SkinCatalog
                 if (!w.TryGetProperty("skins", out var skins)) continue;
                 foreach (var s in skins.EnumerateArray())
                 {
-                    string icon = Get(s, "displayIcon");
-                    if (icon == null && s.TryGetProperty("levels", out var lv))
-                        foreach (var l in lv.EnumerateArray()) { icon = Get(l, "displayIcon"); if (icon != null) break; }
+                    // « fullRender » d'abord : pour certains skins (Royal, skins de base), « displayIcon » est une croix de remplacement
+                    string icon = null;
                     if (s.TryGetProperty("chromas", out var ch))
                         foreach (var c in ch.EnumerateArray())
                         {
-                            var ci = Get(c, "displayIcon") ?? Get(c, "fullRender");
+                            var ci = Get(c, "fullRender") ?? Get(c, "displayIcon");
                             if (ci != null) cat.Chromas[Get(c, "uuid")] = ci;
                             icon ??= ci;
                         }
+                    icon ??= Get(s, "displayIcon");
                     if (s.TryGetProperty("levels", out var levels) && levels.GetArrayLength() > 0 && Get(levels[0], "uuid") is { } sold) cat.Sold[sold] = Get(s, "uuid");
                     cat.Skins[Get(s, "uuid")] = new SkinEntry { Weapon = wid, Name = Get(s, "displayName"), Icon = icon, Tier = Get(s, "contentTierUuid") };
                 }

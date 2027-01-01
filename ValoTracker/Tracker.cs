@@ -96,7 +96,7 @@ public sealed class Tracker
     {
         _nextExtras = DateTime.UtcNow.AddMinutes(10);   // en cas d'échec
         var x = Store.Extras;
-        bool shopDue = x.Shop?.Puuid != Api.Puuid || x.Shop.EndsUtc <= DateTime.UtcNow, ok = true;
+        bool shopDue = x.Shop?.Stale(Api.Puuid) != false, ok = true;
         if (shopDue) ok = await LoadShopAsync();
         if (_passStale) { if (await LoadPassAsync()) _passStale = false; else ok = false; }
         Store.SaveExtras();
@@ -143,6 +143,12 @@ public sealed class Tracker
         }
         Theme.TrimMemory();
         if (shop == null) return false;
+        if (cat != null)
+        {
+            foreach (var w in Store.Config.Wishlist) w.Icon = cat.Describe(w.Id)?.Icon ?? w.Icon;   // image changée depuis l'ajout
+            Store.SaveConfig();
+        }
+        if (Store.Extras.Shop is { } old && old.Puuid == shop.Puuid && old.EndsUtc > DateTime.UtcNow) shop.Alerted = old.Alerted;   // mêmes offres, relues
         Store.Extras.Shop = shop;
         return true;
     }
@@ -266,7 +272,7 @@ public sealed class Tracker
             IntervalMs = 15000;
             Status?.Invoke("En attente de Valorant… (aucune requête réseau)");
             if (Demo && !_demoDone) await RunDemoAsync();
-            if (DateTime.UtcNow >= _nextOfflineShop && (Store.Extras.Shop == null || Store.Extras.Shop.Puuid != Me || Store.Extras.Shop.EndsUtc <= DateTime.UtcNow))
+            if (DateTime.UtcNow >= _nextOfflineShop && Store.Extras.Shop?.Stale(Me) != false)
                 await ShopWithoutGameAsync();
             return;
         }

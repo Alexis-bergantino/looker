@@ -70,7 +70,7 @@ public sealed class Store
     public async Task<SkinCatalog> SkinsAsync(bool force = false)
     {
         _skins ??= Read<SkinCatalog>(SkinsFile);
-        if (force || _skins == null || _skins.Skins.Count == 0 || _skins.Weapons.Count == 0 || _skins.Sold.Count == 0 || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
+        if (force || _skins == null || _skins.Skins.Count == 0 || _skins.Weapons.Count == 0 || _skins.Format != SkinCatalog.CurrentFormat || (DateTime.UtcNow - _skins.Updated).TotalDays > 7)
         {
             try
             {
